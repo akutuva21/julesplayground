@@ -71,7 +71,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.11.3",
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/compat": "^2.1.0",
     "@eslint/js": "^10.0.1",
     "@google/jules-sdk": "0.2.0",
