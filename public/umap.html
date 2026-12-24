@@ -65,7 +65,7 @@
 </head>
 <body>
     <div id="app">
-        <header class="header">
+        <header class="header" aria-label="Model Explorer header">
             <div>
                 <h1 class="title">🌎 Model Explorer</h1>
                 <div class="subtitle"><span id="count">...</span> models • Drag to pan • Scroll to zoom</div>
@@ -82,7 +82,7 @@
                 <button id="btn-theme" type="button" class="btn theme-btn" title="Toggle light/dark mode" aria-label="Switch to light mode">🌙</button>
             </div>
         </header>
-        <main class="viz">
+        <main class="viz" aria-label="Model Explorer visualization">
             <canvas id="canvas" role="img" aria-label="Interactive UMAP model similarity scatter plot"></canvas>
             <div id="tooltip" class="tooltip" style="display: none;"></div>
             <div id="legend" class="legend" style="display: none;" tabindex="0" role="region" aria-label="Model category legend"></div>

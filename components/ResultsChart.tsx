@@ -2,9 +2,9 @@ import React, { Suspense, useState, useEffect, useMemo, useCallback } from 'reac
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
-import { CustomExpression, evaluateExpression } from './ExpressionInputPanel';
+import type { CustomExpression } from './ExpressionInputPanel';
 import type { ChartZoomDomain } from './charts/ResultsLineChart';
-import { compileChartMathExpression } from '../src/utils/chartMathCompiler';
+import { getLoadedExpressionMath, loadExpressionMath, type ExpressionMathApi } from '../services/bngl/expressionEvaluatorCache';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
@@ -279,6 +279,22 @@ export const ResultsChart: React.FC<ResultsChartProps & {
   const [bnglPatternProjections, setBnglPatternProjections] = useState<
     Record<string, { indices: number[]; weights: number[] }>
   >({});
+  const [loadedMathApi, setLoadedMathApi] = useState<ExpressionMathApi | null>(() => getLoadedExpressionMath());
+  const hasMathExpressions = useMemo(
+    () => expressions.some((e) => e.type !== 'bngl'),
+    [expressions],
+  );
+
+  useEffect(() => {
+    if (!hasMathExpressions || getLoadedExpressionMath()) return;
+    let cancelled = false;
+    void loadExpressionMath().then((api) => {
+      if (!cancelled) setLoadedMathApi(api);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasMathExpressions]);
 
   useEffect(() => {
     const bnglExpressions = expressions.filter((e) => e.type === 'bngl');
@@ -378,6 +394,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     }
 
     // Pre-compile custom math expressions once across the entire trajectory
+    const activeMathApi = loadedMathApi ?? getLoadedExpressionMath();
     const samplePoint = sourceData[0];
     const sampleSpeciesPoint = sourceSpeciesData?.[0];
     const mathVariableNames = new Set<string>(['time']);
@@ -394,9 +411,11 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     }
     const variableNameList = Array.from(mathVariableNames);
     const compiledMathEvaluators = new Map<string, ((vars: Record<string, number>) => number | null) | null>();
-    for (const expr of expressions) {
-      if (expr.type !== 'bngl') {
-        compiledMathEvaluators.set(expr.id, compileChartMathExpression(expr.expression, variableNameList));
+    if (activeMathApi) {
+      for (const expr of expressions) {
+        if (expr.type !== 'bngl') {
+          compiledMathEvaluators.set(expr.id, activeMathApi.compileChartMathExpression(expr.expression, variableNameList));
+        }
       }
     }
 
@@ -433,14 +452,18 @@ export const ResultsChart: React.FC<ResultsChartProps & {
           newPoint[expr.name] = values ? values[index] : 0;
         } else {
           const compiled = compiledMathEvaluators.get(expr.id);
-          const value = compiled ? compiled(variables) : evaluateExpression(expr.expression, variables);
+          const value = compiled
+            ? compiled(variables)
+            : activeMathApi
+              ? activeMathApi.evaluateExpression(expr.expression, variables)
+              : null;
           newPoint[expr.name] = value ?? 0;
         }
       }
 
       return newPoint;
     });
-  }, [results, selectedResults, sourceData, sourceSpeciesData, expressions, selectedSuffix, model, bnglPatternProjections]);
+  }, [results, selectedResults, sourceData, sourceSpeciesData, expressions, selectedSuffix, model, bnglPatternProjections, loadedMathApi]);
 
   const speciesToPlot = useMemo(
     () => (results?.headers ?? []).filter(h => h !== 'time'),

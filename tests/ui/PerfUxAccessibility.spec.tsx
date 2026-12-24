@@ -12,6 +12,7 @@ import { Button } from '../../components/ui/Button';
 import { ContactMapTab } from '../../components/tabs/ContactMapTab';
 import { DesignerPanel } from '../../components/DesignerPanel';
 import { AboutModal } from '../../components/AboutModal';
+import { Header } from '../../components/Header';
 import { ShareButton } from '../../components/ShareButton';
 import { ParameterEstimationTab } from '../../components/tabs/ParameterEstimationTab';
 import { JupyterExportTab } from '../../components/tabs/JupyterExportTab';
@@ -593,12 +594,99 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
 
   it('gives Model Explorer umap.html semantic header/main landmarks, h1 heading, ARIA controls, and button Enter guard', () => {
     const html = readFileSync(resolve(process.cwd(), 'public/umap.html'), 'utf8');
-    expect(html).toContain('<header class="header">');
+    expect(html).toContain('<header class="header" aria-label="Model Explorer header">');
     expect(html).toContain('<h1 class="title">');
-    expect(html).toContain('<main class="viz">');
+    expect(html).toContain('<main class="viz" aria-label="Model Explorer visualization">');
     expect(html).toContain('aria-label="Search models"');
     expect(html).toContain('id="btn-2d" type="button" class="btn active" aria-pressed="true"');
     expect(html).toContain('id="btn-3d" type="button" class="btn" aria-pressed="false"');
     expect(html).toContain("tag === 'BUTTON'");
+  });
+
+  it('uses sequential h3 headings in AboutModal BNGL Syntax Guide and unique banner label on Header', () => {
+    render(<AboutModal isOpen={true} onClose={vi.fn()} focus="bngl" />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('What is BNGL?');
+    const h3s = Array.from(dialog.querySelectorAll('h3')).map((h) => h.textContent?.trim());
+    expect(h3s).toEqual(['Key Concepts', 'Example']);
+    expect(dialog.querySelector('h4')).toBeNull();
+
+    const { container } = render(
+      <Header
+        onAboutClick={vi.fn()}
+        viewMode="code"
+        onViewModeChange={vi.fn()}
+      />,
+    );
+    const banner = within(container).getByRole('banner');
+    expect(banner.getAttribute('aria-label')).toBe('BNG Playground header');
+  });
+
+  it('matches visible label text and exposes aria-pressed on ParameterEstimationTab import mode buttons', () => {
+    const { container } = render(<ParameterEstimationTab model={sampleModel} />);
+    const csvBtn = within(container).getByRole('button', { name: 'Set import mode to CSV / GDAT' });
+    const petabBtn = within(container).getByRole('button', { name: 'Set import mode to PEtab' });
+    expect(csvBtn.textContent?.trim()).toBe('CSV / GDAT');
+    expect(csvBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(petabBtn.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(petabBtn);
+    expect(csvBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(petabBtn.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('uses WCAG AA contrast on PKPDTab empty state and dosing labels', () => {
+    const { container } = render(
+      <PKPDTab
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        onCodeChange={vi.fn()}
+        isSimulating={false}
+      />,
+    );
+    const emptyState = within(container).getByText('Generate a model and run simulation to see results.');
+    expect(emptyState.className).toContain('text-slate-600');
+    expect(emptyState.className).toContain('dark:text-slate-300');
+    expect(emptyState.className).not.toContain('text-slate-400');
+
+    const doseCount = within(container).getByText(/\d+ dose\(s\)/);
+    expect(doseCount.className).toContain('text-slate-600');
+    expect(doseCount.className).toContain('dark:text-slate-300');
+  });
+
+  it('supports WAI-ARIA arrow, Home, and End keyboard navigation on VisualizationPanel primary tabs', () => {
+    const { container } = render(
+      <VisualizationPanel
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        isSimulating={false}
+        onCancelSimulation={vi.fn()}
+      />,
+    );
+    const timeTab = within(container).getByRole('tab', { name: /Time Courses/i });
+    const networkTab = within(container).getByRole('tab', { name: /Network/i });
+    expect(timeTab.getAttribute('tabindex')).toBe('0');
+    expect(networkTab.getAttribute('tabindex')).toBe('-1');
+
+    timeTab.focus();
+    fireEvent.keyDown(timeTab, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(networkTab);
+    expect(networkTab.getAttribute('aria-selected')).toBe('true');
+    expect(networkTab.getAttribute('tabindex')).toBe('0');
+
+    fireEvent.keyDown(networkTab, { key: 'Home' });
+    expect(document.activeElement).toBe(timeTab);
+    expect(timeTab.getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.keyDown(timeTab, { key: 'End' });
+    expect(document.activeElement).toBe(networkTab);
+    expect(networkTab.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('uses semantic role="group" instead of invalid bare role="list" on NetworkAnalysisTab graph legend', () => {
+    const source = readFileSync(resolve(process.cwd(), 'components/tabs/NetworkAnalysisTab.tsx'), 'utf8');
+    expect(source).toContain('role="group" aria-label="Graph legend"');
+    expect(source).not.toContain('role="list" aria-label="Graph legend"');
   });
 });

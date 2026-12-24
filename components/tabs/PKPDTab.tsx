@@ -501,7 +501,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">
+              <div className="flex-1 flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm">
                 Generate a model and run simulation to see results.
               </div>
             )}
@@ -525,7 +525,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
             </div>
             {route === 'iv_infusion' && (
               <div className="mb-3">
-                <label htmlFor="pkpd-infusion-duration" className="text-xs text-slate-500 block mb-1">Infusion Duration (hr)</label>
+                <label htmlFor="pkpd-infusion-duration" className="text-xs text-slate-600 dark:text-slate-300 block mb-1">Infusion Duration (hr)</label>
                 <input
                   id="pkpd-infusion-duration"
                   type="number"
@@ -541,7 +541,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
               </div>
             )}
             <div className="space-y-1">
-              <p className="text-xs text-slate-500">{dosingEvents.length} dose(s)</p>
+              <p className="text-xs text-slate-600 dark:text-slate-300">{dosingEvents.length} dose(s)</p>
               {dosingEvents.slice(0, 10).map((ev, i) => (
                 <div key={i} className="text-xs bg-slate-50 dark:bg-slate-800 p-1 rounded flex justify-between">
                   <span>t={ev.time}h</span>

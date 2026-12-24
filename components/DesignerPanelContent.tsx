@@ -233,6 +233,14 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
     }
   }, [onTextChange, text]);
 
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if ((activeTab === 'indra-nlp' || activeTab === 'indra-db') && indraAvailable === null && !checkingIndraAvailability) {
       void checkIndraAvailability();
@@ -243,9 +251,18 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
     setCheckingIndraAvailability(true);
     try {
       const indraService = await loadIndraService();
-      setIndraAvailable(await indraService.isAvailable());
+      const available = await indraService.isAvailable();
+      if (isMountedRef.current) {
+        setIndraAvailable(available);
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setIndraAvailable(false);
+      }
     } finally {
-      setCheckingIndraAvailability(false);
+      if (isMountedRef.current) {
+        setCheckingIndraAvailability(false);
+      }
     }
   }
 

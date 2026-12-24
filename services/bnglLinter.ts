@@ -11,7 +11,7 @@ import type {
   ValidationSeverity,
   EditorMarker,
 } from '../types.ts';
-import { getSeedParameters } from './bngl/expressionEval';
+import { getSeedParameters } from './bngl/seedParameters';
 import { extractMoleculeNames as extractMoleculeNamesRaw } from './bngl/patternTokens';
 
 // ============================================================================

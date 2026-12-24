@@ -995,10 +995,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 <Button variant="subtle" className="h-6 px-2 text-[10px]" onClick={clearCurrentInput}>Clear</Button>
               </div>
             </div>
-            <div className="flex gap-2 mb-2">
+            <div className="flex gap-2 mb-2" role="group" aria-label="Import format">
               <button
                 type="button"
-                aria-label="Set import mode to CSV or GDAT"
+                aria-label="Set import mode to CSV / GDAT"
+                aria-pressed={importMode === 'csv'}
                 className={`text-xs px-2 py-1 rounded ${importMode === 'csv' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'}`}
                 onClick={() => setImportMode('csv')}
               >
@@ -1007,6 +1008,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               <button
                 type="button"
                 aria-label="Set import mode to PEtab"
+                aria-pressed={importMode === 'petab'}
                 className={`text-xs px-2 py-1 rounded ${importMode === 'petab' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'}`}
                 onClick={() => setImportMode('petab')}
               >

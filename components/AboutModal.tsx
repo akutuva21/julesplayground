@@ -16,13 +16,13 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, focus }
                     <p>
                         <strong>BNGL (BioNetGen Language)</strong> is a <em>rule-based modeling language</em> for describing biochemical systems.
                     </p>
-                    <h4>Key Concepts</h4>
+                    <h3>Key Concepts</h3>
                     <ul>
                         <li><strong>Molecules</strong> — Defined with <em>components</em> (binding sites) and <em>states</em> (e.g., phosphorylation)</li>
                         <li><strong>Rules</strong> — Specify how molecules interact and transform (binding, unbinding, state changes)</li>
                         <li><strong>Observables</strong> — Track specific molecular patterns during simulation</li>
                     </ul>
-                    <h4>Example</h4>
+                    <h3>Example</h3>
                     <pre className="text-xs bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 p-2 rounded overflow-x-auto" aria-label="BNGL example code">
                         {`# Define a kinase with a binding site and phosphorylation state
 A(b,Y~U~P)

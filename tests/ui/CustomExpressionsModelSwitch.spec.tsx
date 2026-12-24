@@ -62,7 +62,7 @@ afterEach(() => {
 });
 
 describe('VisualizationPanel custom expression lifecycle across model updates and switches', () => {
-  it('preserves custom expression visibility on same-model re-parse and clears stale expressions on model switch', () => {
+  it('preserves custom expression visibility on same-model re-parse and clears stale expressions on model switch', async () => {
     const modelA = makeModel('ModelA', ['FreeA', 'PhosA']);
 
     const { rerender } = render(
@@ -79,7 +79,7 @@ describe('VisualizationPanel custom expression lifecycle across model updates an
 
     // Expand Custom Expressions panel and add RatioA = PhosA / (FreeA + 1)
     fireEvent.click(screen.getByRole('button', { name: /Custom Expressions/i }));
-    const inputs = screen.getAllByRole('textbox');
+    const inputs = await screen.findAllByRole('textbox');
     fireEvent.change(inputs[0], { target: { value: 'RatioA' } });
     fireEvent.change(inputs[1], { target: { value: 'PhosA / (FreeA + 1)' } });
     fireEvent.click(screen.getByRole('button', { name: /^Add$/i }));
@@ -136,7 +136,7 @@ describe('VisualizationPanel custom expression lifecycle across model updates an
     expect(Array.from(capturedVisibleSpecies).sort()).toEqual(['ObsX', 'ObsY']);
   });
 
-  it('prunes math custom expressions when their referenced observable is removed from the same model', () => {
+  it('prunes math custom expressions when their referenced observable is removed from the same model', async () => {
     const modelA = makeModel('ModelA', ['FreeA', 'PhosA']);
 
     const { rerender } = render(
@@ -152,7 +152,7 @@ describe('VisualizationPanel custom expression lifecycle across model updates an
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Custom Expressions/i }));
-    const inputs = screen.getAllByRole('textbox');
+    const inputs = await screen.findAllByRole('textbox');
     fireEvent.change(inputs[0], { target: { value: 'RatioA' } });
     fireEvent.change(inputs[1], { target: { value: 'PhosA / (FreeA + 1)' } });
     fireEvent.click(screen.getByRole('button', { name: /^Add$/i }));

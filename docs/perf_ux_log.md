@@ -263,3 +263,50 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
 - `npm run build:quick && npm run build:verify`: PASS (`index-D_elQaQ_.js` `407.89 kB` / `127.31 kB` gzip; 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-22` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+
+## 2026-12-24
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-24` targeting `main` (`ff9a96e7`)
+- **Deduplication**: Avoided all files modified by open PR `#1211` (`components/tabs/TrajectoryExplorerTab.tsx`, `docs/chaos_audit_log.md`, `tests/ui/TrajectoryExplorerResults.spec.tsx`).
+
+### Entry Bundle, Worker `speciesData` Transport & Cold-Load Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`main`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Main entry chunk `index-*.js` (raw / gzip, Vite build) | 408.50 kB / 127.59 kB | 382.71 kB / 119.14 kB | **-25.79 kB raw (-6.31%) / -8.45 kB gzip (-6.62%)** |
+| Cold-load `DOMContentLoaded` / interactive (5-round interleaved median) | 44.50 ms / 77.84 ms | 42.80 ms / 75.87 ms | **-1.70 ms (-3.8%) / -1.97 ms (-2.5%)** |
+| `benchmark:prepared-lifecycle` `workerToMainApproxBytes` | 361,149 B | 173,241 B | **-187,908 B (-52.0%)** |
+| Worker `speciesData` transport round-trip (`256 species × 500 rows`, Chromium median) | 9.50 ms | 0.10 ms | **-9.40 ms (-98.9%, 95×)** |
+| Worker `speciesData` transport round-trip (`256 species × 2,000 rows`, Chromium median) | 34.40 ms | 0.40 ms | **-34.00 ms (-98.8%, 86×)** |
+
+#### Changes
+1. **Split `jsep`, `SafeExpressionEvaluator`, and expanded `ExpressionInputPanel` off `index-*.js` (`services/bngl/paramSyntax.ts`, `services/bngl/seedParameters.ts`, `services/bngl/expressionEvaluatorCache.ts`, `components/ExpressionInputToggle.tsx`, `components/ExpressionInputPanel.tsx`, `components/VisualizationPanel.tsx`, `components/ResultsChart.tsx`, `App.tsx`, `services/bnglLinter.ts`)**:
+   - Extracted zero-dependency BNGL parameter syntax helpers (`parseParametersFromCode`, `isNumericLiteral`, `stripParametersBlock`) into `services/bngl/paramSyntax.ts` and pure `getSeedParameters` into `services/bngl/seedParameters.ts` (re-exported from `paramUtils.ts` and `expressionEval.ts` for full backward compatibility).
+   - Added lightweight `ExpressionInputToggle` so the initially-collapsed Custom Expressions toggle renders without pulling `ExpressionInputPanel`, `expressionEval`, `chartMathCompiler`, `SafeExpressionEvaluator`, or side-effectful `jsep` into the initial entry chunk; expanding the panel or evaluating custom math expressions loads them on demand and caches the math API synchronously via `expressionEvaluatorCache.ts`.
+2. **Zero-copy transferable `speciesData` and `run_actions` worker transport (`types/engine.ts`, `services/workerResultTransport.ts`, `services/bnglWorker.ts`)**:
+   - Extended `CompactSimulationResult` and `toCompactSimulationResult` / `materializeSimulationResult` to pack single-suffix or unsuffixed `speciesData` into a second transferable `Float64Array` (`speciesValues`, preserving optional leading `time` columns and single-suffix `speciesDataBySuffix` identity) alongside observable `values`.
+   - Added `getCompactTransferables(compact)` and updated `safePostMessage` in `services/bnglWorker.ts` so both `simulate_success` and `run_actions_success` transfer observable and species buffers zero-copy instead of structured-cloning species row objects or copying `compact.values`.
+
+### Playwright UX, Keyboard & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[critical] aria-required-children` on Graph legend (`NetworkAnalysisTab`) + low-contrast `text-slate-400` captions | 16 nodes | **0** | Replaced bare `role="list"` (containing non-listitem spans/divs) with `role="group" aria-label="Graph legend"` and raised caption contrast to `text-slate-600 dark:text-slate-300` in `components/tabs/NetworkAnalysisTab.tsx`. |
+| `[serious] label-content-name-mismatch` on `CSV / GDAT` mode button (`ParameterEstimationTab`) | 2 nodes | **0** | Aligned `aria-label` to `"Set import mode to CSV / GDAT"` (matching visible label verbatim) and added `aria-pressed` + `role="group"` to import format toggles in `components/tabs/ParameterEstimationTab.tsx`. |
+| `[serious] color-contrast` (`2.63:1`) on empty state & dosing labels (`PKPDTab`) | 1+ nodes | **0** | Raised `text-slate-400`/`text-slate-500` to `text-slate-600 dark:text-slate-300` in `components/tabs/PKPDTab.tsx`. |
+| `[moderate] heading-order` (`<h2>` → `<h4>`) in BNGL Syntax Guide (`AboutModal`) | 4 nodes | **0** | Promoted `<h4>Key Concepts</h4>` and `<h4>Example</h4>` to `<h3>` in `components/AboutModal.tsx`. |
+| `[moderate] landmark-unique` duplicate `<header>` banner when Model Explorer is open (`Header` + `public/umap.html`) | 2 nodes | **0** | Added distinct `aria-label`s to `<header role="banner">` (`Header.tsx`) and Model Explorer `<header>` / `<main>` (`public/umap.html`). |
+| Missing WAI-ARIA Tabs keyboard navigation (`ArrowRight`/`ArrowLeft`/`Home`/`End` + roving `tabIndex`) in `VisualizationPanel` | 4/4 failed | **0/4** | Added roving `tabIndex` and `ArrowRight`/`ArrowLeft`/`Home`/`End` keyboard switching on primary `[role="tablist"]` tabs in `components/VisualizationPanel.tsx`. |
+| Unhandled promise rejection when `loadIndraService()` fails or unmounts mid-flight (`DesignerPanelContent`) | Present | **Fixed** | Added `catch` fallback and `isMountedRef` guard in `checkIndraAvailability` in `components/DesignerPanelContent.tsx`. |
+| Post-fix Playwright UX/keyboard/axe matrix (`light` & `dark` × `1440x900` & `1280x720`) | 25+ failures | **32/32 PASS (0 failures)** | Verified live across all 4 viewport/theme combinations with 0 console/page errors and 0 overflows. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 24 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 122`, `types: 144 -> 140`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`123/123` files, `1137/1137` tests, including `5/5` in `tests/services/workerResultTransport.spec.ts` and `32/32` in `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
+- `npm run build:quick && npm run build:verify`: PASS (`index-CxDNGLf4.js` `382.71 kB` / `119.14 kB` gzip; 0 Vite chunk-size warnings)
+- `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)

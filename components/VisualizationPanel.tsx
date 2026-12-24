@@ -3,9 +3,10 @@ import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
-import { evaluateExpressionText, getSeedParameters } from '../services/bngl/expressionEval';
+import { getSeedParameters } from '../services/bngl/seedParameters';
+import { getLoadedExpressionMath, loadExpressionMath } from '../services/bngl/expressionEvaluatorCache';
 import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
-import { ExpressionInputPanel, CustomExpression } from './ExpressionInputPanel';
+import { ExpressionInputToggle, type CustomExpression } from './ExpressionInputToggle';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { HelpSection } from './HelpSection';
@@ -42,16 +43,23 @@ interface VisualizationPanelProps {
 const TabButton: React.FC<{
   active: boolean;
   onClick: () => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
+  tabIndex?: number;
+  buttonRef?: React.Ref<HTMLButtonElement>;
   children: React.ReactNode;
   id?: string;
   ariaControls?: string;
-}> = ({ active, onClick, children, id, ariaControls }) => (
+}> = ({ active, onClick, onKeyDown, tabIndex, buttonRef, children, id, ariaControls }) => (
   <button
+    ref={buttonRef}
+    type="button"
     role="tab"
     aria-selected={active}
+    tabIndex={tabIndex}
     id={id}
     aria-controls={ariaControls}
     onClick={onClick}
+    onKeyDown={onKeyDown}
     className={`whitespace-nowrap py-2 px-3 border-b-2 font-medium text-sm transition-colors ${active
       ? 'border-teal-700 text-teal-700 dark:text-teal-400 dark:border-teal-400'
       : 'border-transparent text-slate-600 hover:text-slate-800 dark:text-slate-300 hover:border-slate-300 dark:hover:text-slate-100 dark:hover:border-slate-600'
@@ -132,21 +140,24 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     } else {
       let nextExpressions = identityChanged ? [] : expressions;
       if (nextExpressions.length > 0) {
-        const testVarsMap = new Map<string, number>();
-        testVarsMap.set('time', 1);
-        for (const obs of model.observables) {
-          if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+        const loadedMath = getLoadedExpressionMath();
+        if (loadedMath) {
+          const testVarsMap = new Map<string, number>();
+          testVarsMap.set('time', 1);
+          for (const obs of model.observables) {
+            if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+          }
+          for (const paramName of seedParameterNames) {
+            if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
+          }
+          for (const speciesName of results?.speciesHeaders ?? []) {
+            if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
+          }
+          nextExpressions = nextExpressions.filter((expr) => {
+            if (expr.type === 'bngl') return true;
+            return !Number.isNaN(loadedMath.evaluateExpressionText(expr.expression, testVarsMap, new Set()));
+          });
         }
-        for (const paramName of seedParameterNames) {
-          if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
-        }
-        for (const speciesName of results?.speciesHeaders ?? []) {
-          if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
-        }
-        nextExpressions = nextExpressions.filter((expr) => {
-          if (expr.type === 'bngl') return true;
-          return !Number.isNaN(evaluateExpressionText(expr.expression, testVarsMap, new Set()));
-        });
       }
       if (nextExpressions !== expressions) {
         setExpressions(nextExpressions);
@@ -171,6 +182,35 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
       }
     }
   }
+
+  React.useEffect(() => {
+    if (!model || expressions.length === 0 || getLoadedExpressionMath()) return;
+    let cancelled = false;
+    void loadExpressionMath().then(({ evaluateExpressionText }) => {
+      if (cancelled) return;
+      const testVarsMap = new Map<string, number>();
+      testVarsMap.set('time', 1);
+      for (const obs of model.observables) {
+        if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+      }
+      for (const paramName of seedParameterNames) {
+        if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
+      }
+      for (const speciesName of results?.speciesHeaders ?? []) {
+        if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
+      }
+      setExpressions((prev) => {
+        const filtered = prev.filter((expr) => {
+          if (expr.type === 'bngl') return true;
+          return !Number.isNaN(evaluateExpressionText(expr.expression, testVarsMap, new Set()));
+        });
+        return filtered.length === prev.length ? prev : filtered;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [model, expressions.length, seedParameterNames, results?.speciesHeaders]);
 
   // Local active tab state if not controlled
   const [localActiveTab, setLocalActiveTab] = useState(0);
@@ -367,17 +407,47 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     })();
   }, [activeTab, model, results, onRequestPreparedNetwork, onRequestSpeciesData]);
 
+  const primaryTabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const handlePrimaryTabKeyDown = (index: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const tabCount = 2;
+    let nextIndex: number | null = null;
+    if (e.key === 'ArrowRight') nextIndex = (index + 1) % tabCount;
+    else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + tabCount) % tabCount;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = tabCount - 1;
+    if (nextIndex === null) return;
+    e.preventDefault();
+    setActiveTab(nextIndex);
+    primaryTabRefs.current[nextIndex]?.focus();
+  };
+
   return (
     <div role="region" aria-label="Visualization panel" className="flex h-full min-h-0 flex-col gap-0 border rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm relative">
       {/* Header / Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 shrink-0 rounded-t-lg min-w-0">
         <nav className="flex flex-wrap items-center space-x-1 min-w-0" aria-label="Visualization views">
           <div className="flex flex-wrap items-center space-x-1 min-w-0" role="tablist" aria-label="Tabs">
-            <TabButton active={activeTab === 0} onClick={() => setActiveTab(0)} id="viz-tab-0" ariaControls="viz-tabpanel-0">
+            <TabButton
+              active={activeTab === 0}
+              onClick={() => setActiveTab(0)}
+              onKeyDown={(e) => handlePrimaryTabKeyDown(0, e)}
+              tabIndex={activeTab === 1 ? -1 : 0}
+              buttonRef={(el) => { primaryTabRefs.current[0] = el; }}
+              id="viz-tab-0"
+              ariaControls="viz-tabpanel-0"
+            >
               📈 Time Courses
             </TabButton>
 
-            <TabButton active={activeTab === 1} onClick={() => setActiveTab(1)} id="viz-tab-1" ariaControls="viz-tabpanel-1">
+            <TabButton
+              active={activeTab === 1}
+              onClick={() => setActiveTab(1)}
+              onKeyDown={(e) => handlePrimaryTabKeyDown(1, e)}
+              tabIndex={activeTab === 1 ? 0 : -1}
+              buttonRef={(el) => { primaryTabRefs.current[1] = el; }}
+              id="viz-tab-1"
+              ariaControls="viz-tabpanel-1"
+            >
               🔗 Network
             </TabButton>
           </div>
@@ -555,7 +625,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
                 />
               </div>
               <div className="mt-4 shrink-0">
-                <ExpressionInputPanel
+                <ExpressionInputToggle
                   expressions={expressions}
                   onExpressionsChange={handleExpressionsChange}
                   observableNames={model?.observables?.map((o) => o.name) ?? []}
