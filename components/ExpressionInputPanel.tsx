@@ -3,6 +3,8 @@ import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { evaluateExpressionText } from '../services/bngl/expressionEval';
+import { registerExpressionMath } from '../services/bngl/expressionEvaluatorCache';
+import { compileChartMathExpression } from '../src/utils/chartMathCompiler';
 import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
 
 export interface CustomExpression {
@@ -13,7 +15,7 @@ export interface CustomExpression {
   type: 'math' | 'bngl';  // math = computed from observable values, bngl = computed from species patterns
 }
 
-interface ExpressionInputPanelProps {
+export interface ExpressionInputPanelProps {
   expressions: CustomExpression[];
   onExpressionsChange: (expressions: CustomExpression[]) => void;
   observableNames: string[];
@@ -21,6 +23,7 @@ interface ExpressionInputPanelProps {
   speciesNames?: string[];
   hasSpeciesData?: boolean;  // Whether species-level data is available for BNGL patterns
   onRequestSpeciesData?: () => Promise<void>;
+  initialExpanded?: boolean;
 }
 
 
@@ -37,6 +40,12 @@ export function evaluateExpression(expression: string, variables: Record<string,
   return Number.isFinite(result) ? result : null;
 }
 
+registerExpressionMath({
+  evaluateExpressionText,
+  evaluateExpression,
+  compileChartMathExpression,
+});
+
 export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
   expressions,
   onExpressionsChange,
@@ -45,8 +54,9 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
   speciesNames = [],
   hasSpeciesData = false,
   onRequestSpeciesData,
+  initialExpanded = false,
 }) => {
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(initialExpanded);
   const [newExprName, setNewExprName] = useState('');
   const [newExpr, setNewExpr] = useState('');
   const [error, setError] = useState<string | null>(null);

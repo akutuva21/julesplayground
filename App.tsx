@@ -11,7 +11,7 @@ import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarn
 import type { CatalogExample } from './services/modelCatalog';
 import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
-import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
+import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramSyntax';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
 import { useWorkspace } from './src/hooks/useWorkspace';

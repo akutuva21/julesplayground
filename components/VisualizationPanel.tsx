@@ -3,9 +3,10 @@ import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
-import { evaluateExpressionText, getSeedParameters } from '../services/bngl/expressionEval';
+import { getSeedParameters } from '../services/bngl/seedParameters';
+import { getLoadedExpressionMath, loadExpressionMath } from '../services/bngl/expressionEvaluatorCache';
 import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
-import { ExpressionInputPanel, CustomExpression } from './ExpressionInputPanel';
+import { ExpressionInputToggle, type CustomExpression } from './ExpressionInputToggle';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { HelpSection } from './HelpSection';
@@ -132,21 +133,24 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     } else {
       let nextExpressions = identityChanged ? [] : expressions;
       if (nextExpressions.length > 0) {
-        const testVarsMap = new Map<string, number>();
-        testVarsMap.set('time', 1);
-        for (const obs of model.observables) {
-          if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+        const loadedMath = getLoadedExpressionMath();
+        if (loadedMath) {
+          const testVarsMap = new Map<string, number>();
+          testVarsMap.set('time', 1);
+          for (const obs of model.observables) {
+            if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+          }
+          for (const paramName of seedParameterNames) {
+            if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
+          }
+          for (const speciesName of results?.speciesHeaders ?? []) {
+            if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
+          }
+          nextExpressions = nextExpressions.filter((expr) => {
+            if (expr.type === 'bngl') return true;
+            return !Number.isNaN(loadedMath.evaluateExpressionText(expr.expression, testVarsMap, new Set()));
+          });
         }
-        for (const paramName of seedParameterNames) {
-          if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
-        }
-        for (const speciesName of results?.speciesHeaders ?? []) {
-          if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
-        }
-        nextExpressions = nextExpressions.filter((expr) => {
-          if (expr.type === 'bngl') return true;
-          return !Number.isNaN(evaluateExpressionText(expr.expression, testVarsMap, new Set()));
-        });
       }
       if (nextExpressions !== expressions) {
         setExpressions(nextExpressions);
@@ -171,6 +175,35 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
       }
     }
   }
+
+  React.useEffect(() => {
+    if (!model || expressions.length === 0 || getLoadedExpressionMath()) return;
+    let cancelled = false;
+    void loadExpressionMath().then(({ evaluateExpressionText }) => {
+      if (cancelled) return;
+      const testVarsMap = new Map<string, number>();
+      testVarsMap.set('time', 1);
+      for (const obs of model.observables) {
+        if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+      }
+      for (const paramName of seedParameterNames) {
+        if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
+      }
+      for (const speciesName of results?.speciesHeaders ?? []) {
+        if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
+      }
+      setExpressions((prev) => {
+        const filtered = prev.filter((expr) => {
+          if (expr.type === 'bngl') return true;
+          return !Number.isNaN(evaluateExpressionText(expr.expression, testVarsMap, new Set()));
+        });
+        return filtered.length === prev.length ? prev : filtered;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [model, expressions.length, seedParameterNames, results?.speciesHeaders]);
 
   // Local active tab state if not controlled
   const [localActiveTab, setLocalActiveTab] = useState(0);
@@ -555,7 +588,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
                 />
               </div>
               <div className="mt-4 shrink-0">
-                <ExpressionInputPanel
+                <ExpressionInputToggle
                   expressions={expressions}
                   onExpressionsChange={handleExpressionsChange}
                   observableNames={model?.observables?.map((o) => o.name) ?? []}
