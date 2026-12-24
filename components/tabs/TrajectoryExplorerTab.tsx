@@ -351,8 +351,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 ensembleSize,
                 tEnd: options.t_end,
                 nSteps: options.n_steps,
-                ...(method === 'nf' && utl ? { utl: parseInt(utl) } : {}),
-                ...(method === 'psa' ? { poplevel: poplevel ? parseInt(poplevel) : 100 } : {}),
+                ...(options.utl !== undefined ? { utl: options.utl } : {}),
+                ...(options.poplevel !== undefined ? { poplevel: options.poplevel } : {}),
             });
             setProgress(100);
             setVisibleObservables(new Set(resultObservables.slice(0, 10)));
