@@ -1000,7 +1000,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                     <Card className="p-6 flex flex-col min-h-[500px]">
                         <div className="mb-6 flex items-center justify-between">
                             <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
-                                📈 {selectedRunIdx !== null ? `Trajectory Overview: Run #${runs[selectedRunIdx].id}` : 'Select a run in the map'}
+                                📈 {selectedRunIdx !== null ? `Trajectory Overview: Run #${runs[selectedRunIdx].id}` : 'Select a run'}
                             </h4>
                             {selectedRunIdx !== null && (
                             <button
@@ -1012,6 +1012,21 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                             </button>
                             )}
                         </div>
+                        {!embeddingReady && (
+                            <label className="mb-4 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                                Trajectory run
+                                <select
+                                    value={selectedRunIdx ?? ''}
+                                    onChange={event => setSelectedRunIdx(event.target.value === '' ? null : Number(event.target.value))}
+                                    className="rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+                                >
+                                    <option value="">Choose a run</option>
+                                    {runs.map((run, index) => (
+                                        <option key={run.id} value={index}>Run #{run.id}</option>
+                                    ))}
+                                </select>
+                            </label>
+                        )}
                         <div className="flex-1 min-h-0">
                             {selectedRunIdx !== null ? (
                                 <TimeSeriesChart
@@ -1025,7 +1040,9 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                             ) : (
                                 <div className="h-full flex flex-col items-center justify-center opacity-30 text-slate-400 italic text-sm text-center">
                                     <div className="text-4xl mb-4">🖱️</div>
-                                    <p>Click a point in the cluster map to see its specific trajectory</p>
+                                    <p>{embeddingReady
+                                        ? 'Click a point in the cluster map to see its specific trajectory'
+                                        : 'Choose a run above to view its trajectory.'}</p>
                                 </div>
                             )}
                         </div>

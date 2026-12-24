@@ -108,3 +108,14 @@ it('draws a fresh positive base seed for each blank submission and preserves exp
   expect(seeds[2]).toBe(149);
   expect(random).toHaveBeenCalledTimes(2);
 });
+
+it.each([1, 3])('lets users inspect all %i runs without a UMAP', async count => {
+  setup(count);
+  await run();
+  expect(screen.getByText(/needs at least four completed runs/)).toBeTruthy();
+  expect(screen.queryByText(/Click a point in the cluster map/)).toBeNull();
+  change('Trajectory run', String(count - 1));
+  expect(screen.getByText('Final A = ' + (10 - count))).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear selected run' }));
+  expect((screen.getByLabelText('Trajectory run') as HTMLSelectElement).value).toBe('');
+});
