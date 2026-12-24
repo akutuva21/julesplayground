@@ -34,6 +34,7 @@ import {
   generateNetworkWithBng3,
   getBng3Client,
   inspectAndValidateWithBng3,
+  normalizeBnglSourceForFiniteOnePhase,
   parameterScanWithBng3,
   runFiniteActionsWithBng3,
   runFiniteActionsWithSession,
@@ -194,7 +195,17 @@ const workerVerboseLog = (...args: any[]) => {
 };
 const cachedModels = new Map<number, BNGLModel>();
 const cachedSources = new Map<number, string>();
-const cachedBng3Sessions = new Map<number, number>();
+const cachedBng3Sessions = new Map<string, number>();
+
+const releaseCachedBng3Sessions = (modelId: number): void => {
+  for (const key of [String(modelId), `${modelId}:one_phase`]) {
+    const sessId = cachedBng3Sessions.get(key);
+    if (sessId !== undefined) {
+      cachedBng3Sessions.delete(key);
+      void bng3SessionManager.release(sessId);
+    }
+  }
+};
 const bng3SessionManager = new Bng3WorkerSessionManager();
 // Generated networks are cached separately so parameter variants can reuse the
 // original rule model when topology or compartment scaling needs regeneration.
@@ -333,9 +344,16 @@ const runWithPersistentSession = async (
   overrides: PartitionedOverrides,
   params: Parameters<typeof runFiniteActionsWithSession>[2],
 ): Promise<Bng3SimulationResults> => {
-  let clientSessionId = cachedBng3Sessions.get(cachedModelId);
+  const effectiveSource = params.mode === 'one_phase'
+    ? normalizeBnglSourceForFiniteOnePhase(bnglSource)
+    : bnglSource;
+  const sessionKey = effectiveSource === bnglSource
+    ? String(cachedModelId)
+    : `${cachedModelId}:one_phase`;
+
+  let clientSessionId = cachedBng3Sessions.get(sessionKey);
   if (clientSessionId === undefined || !bng3SessionManager.getEntry(clientSessionId)) {
-    const opened = await bng3SessionManager.open({ bnglSource, sourceName });
+    const opened = await bng3SessionManager.open({ bnglSource: effectiveSource, sourceName });
     clientSessionId = opened.clientSessionId;
     try {
       await bng3SessionManager.update(clientSessionId, {
@@ -348,7 +366,7 @@ const runWithPersistentSession = async (
       await bng3SessionManager.release(clientSessionId);
       throw err;
     }
-    cachedBng3Sessions.set(cachedModelId, clientSessionId);
+    cachedBng3Sessions.set(sessionKey, clientSessionId);
   }
 
   const entry = bng3SessionManager.getEntry(clientSessionId)!;
@@ -1107,11 +1125,7 @@ if (typeof ctx.addEventListener === 'function') {
               cachedModels.delete(oldest);
               cachedSources.delete(oldest);
               expandedCachedModels.delete(oldest);
-              const oldSessId = cachedBng3Sessions.get(oldest);
-              if (oldSessId !== undefined) {
-                cachedBng3Sessions.delete(oldest);
-                void bng3SessionManager.release(oldSessId);
-              }
+              releaseCachedBng3Sessions(oldest);
               workerVerboseLog('[Worker] Evicted cached model (LRU) id=', oldest);
             }
           }
@@ -1139,11 +1153,7 @@ if (typeof ctx.addEventListener === 'function') {
         cachedModels.delete(modelId);
         cachedSources.delete(modelId);
         expandedCachedModels.delete(modelId);
-        const sessId = cachedBng3Sessions.get(modelId);
-        if (sessId !== undefined) {
-          cachedBng3Sessions.delete(modelId);
-          void bng3SessionManager.release(sessId);
-        }
+        releaseCachedBng3Sessions(modelId);
         const response: WorkerResponse = { id, type: 'release_model_success', payload: { modelId } };
         safePostMessage(response);
       } catch (error) {

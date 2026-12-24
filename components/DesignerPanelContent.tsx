@@ -118,6 +118,47 @@ function getIndraBannerText(): string {
   return 'INDRA is not reachable from this browser session. This is often a server, proxy, or mixed-content issue rather than a local internet outage.';
 }
 
+export interface DesignerGrammarSyncState {
+  canSync: boolean;
+  reason: string | null;
+  validCount: number;
+  invalidCount: number;
+}
+
+export function getDesignerGrammarSyncState(
+  text: string,
+  sentences: ReadonlyArray<{ type: string; isValid: boolean }>,
+  generatedCode: string,
+): DesignerGrammarSyncState {
+  const validCount = sentences.filter((s) => s.isValid && s.type !== 'COMMENT').length;
+  const invalidCount = sentences.filter((s) => s.type === 'INVALID').length;
+
+  if (!text.trim()) {
+    return {
+      canSync: false,
+      reason: 'Enter at least one biological statement (or click Load Example) before syncing.',
+      validCount,
+      invalidCount,
+    };
+  }
+
+  if (validCount === 0 || !generatedCode.trim()) {
+    return {
+      canSync: false,
+      reason: 'No valid biological statements found. Check the Logic Parser or click Cheatsheet for supported phrasing.',
+      validCount,
+      invalidCount,
+    };
+  }
+
+  return {
+    canSync: true,
+    reason: null,
+    validCount,
+    invalidCount,
+  };
+}
+
 export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
   isCollapsed,
   onExpand,
@@ -129,7 +170,8 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
   onParse,
   onSimulate,
 }) => {
-  const displayText = text || DEFAULT_TEXT;
+  const didInitializeDefaultRef = useRef(false);
+  const displayText = text;
   const [activeTab, setActiveTab] = useState<DesignerTab>('grammar');
   const [isCheatsheetOpen, setIsCheatsheetOpen] = useState(false);
   const [isIndraGuideOpen, setIsIndraGuideOpen] = useState(false);
@@ -162,8 +204,8 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
   const sentences = useMemo(() => BioParser.parseDocument(displayText), [displayText]);
 
   const lastGeneratedCode = useMemo(() => {
-    const validSentences = sentences.filter((sentence) => sentence.isValid);
-    if (validSentences.length === 0 && displayText.trim() !== '') return '';
+    const validSentences = sentences.filter((sentence) => sentence.isValid && sentence.type !== 'COMMENT');
+    if (validSentences.length === 0) return '';
 
     try {
       return BNGLGenerator.generate(sentences);
@@ -171,15 +213,23 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
       console.error('Generation failed', error);
       return '';
     }
-  }, [sentences, displayText]);
+  }, [sentences]);
+
+  const grammarSyncState = useMemo(
+    () => getDesignerGrammarSyncState(displayText, sentences, lastGeneratedCode),
+    [displayText, sentences, lastGeneratedCode],
+  );
 
   const currentStatements = activeTab === 'indra-db' ? dbStatements : nlpStatements;
   const hasSelectedStatements = currentStatements.some((statement) => statement.selected);
   const currentAssemblyPolicy = activeTab === 'indra-db' ? dbPolicy : nlpPolicy;
 
   useEffect(() => {
-    if (!text) {
-      onTextChange(DEFAULT_TEXT);
+    if (!didInitializeDefaultRef.current) {
+      didInitializeDefaultRef.current = true;
+      if (!text) {
+        onTextChange(DEFAULT_TEXT);
+      }
     }
   }, [onTextChange, text]);
 
@@ -329,8 +379,9 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
                 event.stopPropagation();
                 void handleGrammarSync();
               }}
-              className="h-11 w-11 rounded-full border border-blue-500 bg-blue-600 text-xl text-white shadow-lg transition-all hover:scale-110 active:scale-95"
-              title="Sync and visualize"
+              disabled={!grammarSyncState.canSync}
+              className="h-11 w-11 rounded-full border border-blue-500 bg-blue-600 text-xl text-white shadow-lg transition-all hover:scale-110 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+              title={grammarSyncState.reason ?? 'Sync and visualize'}
               aria-label="Sync and visualize"
             >
               <span className="pl-1">↻</span>
@@ -355,10 +406,21 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
           <div className="flex gap-2">
             {activeTab === 'grammar' && (
               <>
+                {!displayText.trim() && (
+                  <Button variant="subtle" onClick={() => onTextChange(DEFAULT_TEXT)} className="text-xs">
+                    Load Example
+                  </Button>
+                )}
                 <Button variant="subtle" onClick={() => setIsCheatsheetOpen(true)} className="text-xs">
                   Cheatsheet
                 </Button>
-                <Button variant="primary" onClick={() => void handleGrammarSync()} className="text-xs">
+                <Button
+                  variant="primary"
+                  onClick={() => void handleGrammarSync()}
+                  disabled={!grammarSyncState.canSync}
+                  title={grammarSyncState.reason ?? 'Sync generated BNGL and simulate'}
+                  className="text-xs"
+                >
                   Sync and Visualize
                 </Button>
               </>
@@ -426,6 +488,18 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
         {activeTab === 'grammar' ? (
           <div className="flex min-h-0 flex-1 flex-col gap-4 pb-4" id="designer-tabpanel-grammar">
+            {!grammarSyncState.canSync && grammarSyncState.reason && (
+              <div
+                role={displayText.trim() ? 'alert' : 'status'}
+                className={`rounded-md border px-3 py-2 text-xs font-medium ${
+                  displayText.trim()
+                    ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+                    : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                }`}
+              >
+                {grammarSyncState.reason}
+              </div>
+            )}
             <div className="flex min-h-0 flex-[1.35] gap-4">
               <div className="flex min-h-0 flex-1 flex-col">
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">Natural Language Input</h3>
