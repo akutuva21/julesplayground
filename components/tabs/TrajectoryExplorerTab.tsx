@@ -23,6 +23,7 @@ import {
     type TrajectoryNormalization,
     type TrajectoryRun,
 } from '../../services/trajectoryEmbedding';
+import { secureRandom } from '../../src/utils/secureRandom';
 import { CHART_COLORS } from '../../src/utils/chartColors';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -308,8 +309,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 includeInfluence: false, // Disable DIN for maximum speed in explorer
                 includeSpeciesData: false,
                 includeExpandedNetwork: false,
-                // Stochastic seed (SSA, PLA, PSA, NFsim)
-                ...(seed.trim() ? { seed: Number(seed.trim()) } : {}),
+                // The pool adds each run index. Keep generated seeds positive and within signed 32-bit range.
+                seed: seed.trim() ? Number(seed.trim()) : 1 + Math.floor(secureRandom() * (2 ** 31 - ensembleSize)),
                 // NFsim-specific
                 ...(method === 'nf' && utl.trim() ? { utl: Number(utl.trim()) } : {}),
                 // PSA-specific

@@ -6,6 +6,8 @@ import type { BNGLModel, SimulationResults } from '../../types';
 import type { ResultsExportDescriptor } from '../../services/resultsExport';
 import { TrajectoryExplorerTab } from '../../components/tabs/TrajectoryExplorerTab';
 
+const random = vi.fn(() => 0.25);
+vi.mock('../../src/utils/secureRandom', () => ({ secureRandom: () => random() }));
 const runEnsemble = vi.fn();
 vi.mock('../../services/BnglWorkerPool', () => ({
   bnglWorkerPool: { runEnsemble: (...args: unknown[]) => runEnsemble(...args) },
@@ -64,6 +66,7 @@ async function run() {
 afterEach(() => {
   cleanup();
   runEnsemble.mockReset();
+  random.mockClear();
 });
 
 it.each([
@@ -89,4 +92,19 @@ it('numbers map points like exported GDAT files while selecting the matching arr
   fireEvent.keyDown(points[1], { key: 'Enter' });
   expect(screen.getByText(/Trajectory Overview: Run #2/)).toBeTruthy();
   expect(screen.getByText('Final A = 8')).toBeTruthy();
+});
+
+it('draws a fresh positive base seed for each blank submission and preserves explicit seeds', async () => {
+  setup(3);
+  random.mockReturnValueOnce(0).mockReturnValueOnce(0.75);
+  await run();
+  await run();
+  change('Seed', '149');
+  await run();
+  const seeds = runEnsemble.mock.calls.map(([, options]) => options.seed);
+  expect(seeds[0]).toBeGreaterThan(0);
+  expect(seeds[1]).toBeGreaterThan(seeds[0]);
+  expect(seeds[1] + 2).toBeLessThan(2 ** 31);
+  expect(seeds[2]).toBe(149);
+  expect(random).toHaveBeenCalledTimes(2);
 });
