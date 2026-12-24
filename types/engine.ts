@@ -326,7 +326,7 @@ export interface SimulationResults {
     solverStats?: CVODESolverStats[];
 }
 
-/** Transferable wire representation for ordinary time-course rows. */
+/** Transferable wire representation for ordinary time-course rows (observables and optional species). */
 export interface CompactSimulationResult {
     transport: 'float64-matrix';
     headers: string[];
@@ -334,6 +334,11 @@ export interface CompactSimulationResult {
     columnCount: number;
     values: ArrayBuffer;
     dataBySuffixKey?: string;
+    speciesMatrixHeaders?: string[];
+    speciesRowCount?: number;
+    speciesColumnCount?: number;
+    speciesValues?: ArrayBuffer;
+    speciesDataBySuffixKey?: string;
     metadata: Omit<SimulationResults, 'data' | 'dataBySuffix'>;
 }
 

@@ -20,7 +20,7 @@ import {
 import { parseBNGL as parseBnglModel } from './parseBNGL';
 import { isRecord } from './workerHandlers/guards';
 import { applyParameterOverrides, partitionModelOverrides, type PartitionedOverrides } from './workerHandlers/applyParameterOverrides';
-import { toCompactSimulationResult } from './workerResultTransport';
+import { getCompactTransferables, toCompactSimulationResult } from './workerResultTransport';
 import type { JobState } from './workerHandlers/types';
 import { assertSupportedSolver, resolveSupportedFiniteSolver } from './legacySolverGuard';
 import {
@@ -537,9 +537,13 @@ const isReleaseModelPayload = (p: unknown): p is { modelId: number } => {
   return typeof idVal === 'number';
 };
 
-const safePostMessage = (msg: any) => {
+const safePostMessage = (msg: any, transferables?: Transferable[]) => {
   if (typeof ctx !== 'undefined' && ctx.postMessage) {
-    ctx.postMessage(msg);
+    if (transferables && transferables.length > 0) {
+      ctx.postMessage(msg, transferables);
+    } else {
+      ctx.postMessage(msg);
+    }
   }
 };
 
@@ -1033,7 +1037,7 @@ if (typeof ctx.addEventListener === 'function') {
               const compact = toCompactSimulationResult(results);
               if (compact) {
                 response.payload = compact;
-                ctx.postMessage(response, [compact.values]);
+                ctx.postMessage(response, getCompactTransferables(compact));
               } else {
                 ctx.postMessage(response);
               }
@@ -1255,7 +1259,7 @@ if (typeof ctx.addEventListener === 'function') {
 
           const compact = toCompactSimulationResult(results);
           if (compact) {
-            safePostMessage({ id, type: 'run_actions_success', payload: compact });
+            safePostMessage({ id, type: 'run_actions_success', payload: compact }, getCompactTransferables(compact));
           } else {
             safePostMessage({ id, type: 'run_actions_success', payload: results });
           }
