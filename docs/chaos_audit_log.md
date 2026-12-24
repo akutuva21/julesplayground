@@ -221,3 +221,39 @@ For all four, define k = 0.1 and 56 molecule types M0() through M55(), each seed
 - **Medium, previously logged.** Run the GDAT fit above with budget 50. The result reported 51 objective evaluations and “Did not converge”. **Low, previously logged.** Valid finite runs still print `line 1:0 mismatched input '<EOF>'` (465 entries in the main trace). Both remain open.
 - The trace had no page errors or failed requests. Four syntax errors and one worker diagnostic followed the deliberate corruption. Five 200 ms probe timeouts checked for absent textareas. An initial fixture used IDs missing from the gallery and a legacy legend query returned an empty list. Replayed the seeded journey with registered IDs and accessible series buttons.
 - Six focused Vitest cases passed. The original behavior failed targeted checks before each fix. All 57 reaction names and integrated values matched between full downloads before and after. Type-check, changed-file ESLint, fast (1,062), full safe (896), quick build, dist verification (80 chunks, seven WASM artifacts), Chromium WASM smoke, tool-init, dead-code and suppression gates passed. Full ESLint output matched the untouched base byte for byte (178 errors and 541 warnings). Raw Knip reported unused items within the existing budget.
+
+---
+
+## 2026-12-23 · Evening chaos audit
+
+**Seed** `2026-12-23-ae831b9d1255960d756581d4` combines the New York date and 96 random bits. Python `random.Random(seed)` chose from blank, gallery, partial, share and narrow, then shuffled editor, solvers, analysis, visual, persistence and tool-init. There were no open PRs at either check, so the base was `main` at `ff9a96e7`. No pending entries.
+
+### Journey in drawn order
+
+Chromium opened a base64 `#model=` link at 1440 × 900 on a local Vite production preview. The editor showed 536 characters including PhosA. Browser requests for the remote catalog were intercepted with local fixtures.
+
+For reproduction, seed A(b,p~u) at 100 and B(a) at 80. Bind A(b,p~u) + B(a) reversibly to A(b!1,p~u).B(a!1) with kf = 0.1 and kr = 0.05. Catalyze the complex to A(b,p~p) + B(a) at kcat = 0.2. Observe FreeA, BoundAB and PhosA. Run to t = 40 over 80 steps.
+
+1. **Solvers.** ODE, SSA, NFsim, PLA, PSA and Auto each drew three curves. Switched to Network during rapid runs. Raised A0/B0 to 5,000,000/4,000,000, changed kf to 0.98 in flight and cancelled SSA. The toast said “Simulation cancelled.” Run was enabled. Undo and redo restored 0.1 and 0.98. Double-clicking ODE Run returned three curves.
+2. **Visualization.** Drag zoom changed the displayed ticks to 2–34. Toggling the legend reduced three curves to two, then restored all three. Tested log scale, Contact Map, Regulatory, Rules, Influence, Network Analysis, Rule Cartoons and the reaction graph (four nodes, five edges). Rotated and zoomed Model Explorer in 3D and returned to 2D (426 models). Ran Trajectory Explorer and selected a UMAP point. The first point said “Run #0”, prompting the download checks below.
+3. **Editor.** Sliders changed code and chart. Direct Run after kf = 5 changed the curve. Renaming PhosA changed the legend. Malformed expressions, molecule syntax and reaction arrows produced Monaco markers on lines 4, 4, 7 and 10, removed all curves and disabled Run. Restored the model, switched to Designer and back and renamed the document.
+4. **Initialization.** `npm run test:tool-init` passed ODE, SSA and NFsim against the preview. This checkout has no `test:mcp-conformance` script.
+5. **Persistence.** Saved SnapOne and SnapTwo and restored kf = 0.1. Compared alpha01 with beta88 and saw the 0.1 → 0.88 change. A second page retained kf = 0.42 across share and full reload. Exported and re-imported BNGL (612 bytes) and SBML (4,304 bytes) with Run enabled. Downloaded NET and ODE. Exported the chart as GDAT and imported it into fitting (81 time points, three matching observables).
+6. **Analysis.** Ran Nelder–Mead on the GDAT, 1D Parameter Scan, steady state, local sensitivity/FIM, fit Auto-Generate, bifurcation continuation, What-If comparison and temporal firing. Switching to an X/Y model cleared the scan curve and previous labels. Inspected Sobol, Profile Likelihood, ABC-SMC, Flux, Verification, PK/PD and Jupyter Export controls. At 1024 × 680, Time Courses and Network with and without the explorer had no detected overflow. Switched to dark mode.
+
+### Reproduced Trajectory Explorer defects
+
+Use the model above. In Analysis → Trajectory Explorer choose Run Ensemble after each configuration change.
+
+| Severity | Steps and evidence on main | Verified on rebuilt preview |
+|---|---|---|
+| High | Run six SSA trajectories with seed 149. Press Enter on the second point. The heading said “Run #1”. Export Current view and Full result. The selected GDAT matched `run_0002.gdat` byte for byte and differed from `run_0001.gdat`. Map labels ran 0–5 while embedding.csv numbered them 1–6. | `395dc1ac` numbers the points 1–6. The heading reads “Run #2” and the selected file still matches run 2. |
+| High | Clear Seed, run three SSA trajectories and download Full result twice from separate runs. Runs 2 and 3 each repeated byte for byte despite the Random placeholder. The worker pool defaulted missing seeds to array indices. | `6063b042` draws a fresh positive base seed per blank submission. All three pairs differed. Explicit seeds still pass through unchanged. |
+| High | With size 2 and seed 149, enter PSA Pop Level `1e2`, then NFsim UTL `1e3` in a second run. Export Full result after each. The inputs retained those strings but manifest.json recorded 1 for both. Export used integer parsing while the worker received 100 and 1000. | `187f737e` uses the submitted numeric options. Manifests show 100 and 1000. All ten explicitly seeded GDAT files across SSA, PSA and NFsim stayed byte-identical to base. |
+| Medium | Run three SSA trajectories. The map said “A trajectory map needs at least four completed runs.” The adjacent panel directed users to click a point. The DOM contained zero run buttons and no alternative selector. | `2adb2d8a` offers a run selector when the map is unavailable. Choosing Run #3 displayed three curves. Tests also cover one run and clearing selection. |
+
+### Remaining observation and verification
+
+- **Medium, previously logged.** Import the 81-row GDAT above, choose Nelder–Mead, set Evaluation budget to 50 and run. The result showed 51 objective evaluations, RMSE 1.16e-7 and “Did not converge”. This budget discrepancy remains open.
+- The main trace recorded no page errors or failed requests. Four syntax diagnostics and a worker parse error followed deliberate corruption. Five 200 ms timeouts came from probing for optional analysis textareas.
+- All six new cases failed before their fixes. All 20 focused tests, 1,136 fast tests and 921 full safe tests passed. Type-check, quick build, dist verification (98 JS chunks, seven WASM artifacts), Chromium BNG3 smoke, suppression budget and dead-code budget passed. Full Knip still lists existing debt. Repository ESLint reported 167 errors in untouched files. Changed-file ESLint had zero errors and the same three warnings as the base component.
