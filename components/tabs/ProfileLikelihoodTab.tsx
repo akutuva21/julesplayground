@@ -1,5 +1,5 @@
 import { secureRandom } from "../../src/utils/secureRandom";
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BNGLModel } from '../../types';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -119,6 +119,54 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   });
   const nGrid = configValidation.nGrid;
   const rangeFactor = configValidation.rangeFactor;
+
+  const { parsedData, dataError } = useMemo(() => {
+    if (!dataInput.trim()) return { parsedData: [] as ExperimentalDataPoint[], dataError: null as string | null };
+    try {
+      return { parsedData: parseExperimentalData(dataInput), dataError: null as string | null };
+    } catch (err: unknown) {
+      return {
+        parsedData: [] as ExperimentalDataPoint[],
+        dataError: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [dataInput]);
+
+  const observableNames = useMemo(() => (model ? model.observables.map((o) => o.name) : []), [model]);
+  const sharedObsNames = useMemo(() => {
+    if (parsedData.length === 0) return [] as string[];
+    const dataObs = Array.from(new Set(parsedData.flatMap((d) => Object.keys(d.values))));
+    return dataObs.filter((name) => observableNames.includes(name));
+  }, [observableNames, parsedData]);
+
+  const canRun =
+    !isAnalyzing &&
+    configValidation.isValid &&
+    selectedParams.length > 0 &&
+    !dataError &&
+    parsedData.length > 0 &&
+    sharedObsNames.length > 0;
+
+  const disabledReason = useMemo(() => {
+    if (isAnalyzing) return 'Profile likelihood analysis is currently running';
+    if (configValidation.nGridError) return configValidation.nGridError;
+    if (configValidation.rangeFactorError) return configValidation.rangeFactorError;
+    if (selectedParams.length === 0) return 'Select at least one parameter in the Parameters card below.';
+    if (dataError) return `Fix experimental data error: ${dataError}`;
+    if (parsedData.length === 0) return 'Provide experimental CSV data or click Auto-Generate first.';
+    if (sharedObsNames.length === 0) {
+      return 'Experimental data columns must match model observables — click Auto-Generate or update the CSV headers.';
+    }
+    return undefined;
+  }, [
+    configValidation.nGridError,
+    configValidation.rangeFactorError,
+    dataError,
+    isAnalyzing,
+    parsedData.length,
+    selectedParams.length,
+    sharedObsNames.length,
+  ]);
 
   // Reset selected parameters whenever the model changes
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
@@ -367,9 +415,9 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   if (!model) return null;
 
   return (
-    <div className="flex flex-col xl:flex-row gap-6 h-full min-h-0 overflow-hidden">
+    <div className="flex flex-col @[900px]:flex-row gap-6 h-full min-h-0 overflow-y-auto @[900px]:overflow-hidden">
       {/* Sidebar: Configuration */}
-      <div className="w-full xl:w-80 xl:max-w-80 flex-shrink-0 flex flex-col gap-6 overflow-y-auto pr-2 min-h-0">
+      <div className="w-full @[900px]:w-80 @[900px]:max-w-80 flex-shrink-0 flex flex-col gap-6 @[900px]:overflow-y-auto @[900px]:pr-2 min-h-0">
         <Card className="p-5 border-t-4 border-t-teal-500 shadow-sm">
           <h3 className="font-bold text-slate-800 dark:text-slate-100 mb-4 text-xs uppercase tracking-widest">Profiling Settings</h3>
 
@@ -445,7 +493,8 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
             <Button
               onClick={handleRun}
-              disabled={isAnalyzing || selectedParams.length === 0 || !configValidation.isValid}
+              disabled={!canRun}
+              title={disabledReason}
               className="w-full h-10 font-bold bg-teal-700 hover:bg-teal-800 active:scale-[0.98] transition-all shadow-md mt-2"
             >
               {isAnalyzing ? (
@@ -460,6 +509,12 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 </div>
               )}
             </Button>
+
+            {!isAnalyzing && !canRun && disabledReason && (
+              <p role="alert" className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                ⚠️ {disabledReason}
+              </p>
+            )}
 
             {isAnalyzing && (
               <Button
@@ -512,11 +567,11 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col gap-3 overflow-y-auto min-h-0 pb-2 pr-2">
+      <div className="flex-1 min-w-0 flex flex-col gap-3 @[900px]:overflow-y-auto min-h-0 pb-2 @[900px]:pr-2">
         {(!results || isAnalyzing) && (
-        <div className={`grid grid-cols-1 ${results || isAnalyzing ? '' : 'xl:grid-cols-2'} gap-4 shrink-0`}>
+        <div className={`grid grid-cols-1 ${results || isAnalyzing ? '' : '@[960px]:grid-cols-2'} gap-4 shrink-0`}>
           <Card className="p-4 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                 Experimental Data Editor
               </h3>
@@ -588,23 +643,17 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               disabled={isAnalyzing}
               aria-label="Experimental data editor"
             />
-            <div className="flex items-center justify-between text-[10px]">
-              <span className="text-slate-500 dark:text-slate-400">Observables: {model.observables.map(o => o.name).join(', ')}</span>
-              {(() => {
-                try {
-                  const parsed = parseExperimentalData(dataInput);
-                  if (parsed.length === 0) return <span className="text-slate-600 dark:text-slate-400">No data parsed</span>;
-                  const dataObsNames = Object.keys(parsed[0].values);
-                  const sharedObsNames = dataObsNames.filter(n => model.observables.map(o => o.name).includes(n));
-                  return (
-                    <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}`}>
-                      {sharedObsNames.length > 0 ? `✓ ${parsed.length} TP | ${sharedObsNames.length} Matching Obs` : `⚠️ No matching observables!`}
-                    </span>
-                  );
-                } catch (err: any) {
-                  return <span className="text-red-500 font-bold">{err.message}</span>;
-                }
-              })()}
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+              <span className="text-slate-500 dark:text-slate-400">Observables: {observableNames.join(', ')}</span>
+              {dataError ? (
+                <span className="text-red-500 font-bold">{dataError}</span>
+              ) : parsedData.length === 0 ? (
+                <span className="text-slate-600 dark:text-slate-400">No data parsed</span>
+              ) : (
+                <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}`}>
+                  {sharedObsNames.length > 0 ? `✓ ${parsedData.length} TP | ${sharedObsNames.length} Matching Obs` : `⚠️ No matching observables!`}
+                </span>
+              )}
             </div>
           </Card>
 
@@ -618,12 +667,8 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                      label: "Start Analysis",
                      onClick: () => handleRun(),
                      icon: <span>⚡</span>,
-                     disabled: selectedParams.length === 0 || !configValidation.isValid,
-                     title: selectedParams.length === 0
-                       ? 'Select at least one parameter to run profile likelihood'
-                       : !configValidation.isValid
-                         ? configValidation.nGridError || configValidation.rangeFactorError || 'Fix invalid profiling settings'
-                         : undefined,
+                     disabled: !canRun,
+                     title: disabledReason,
                   }}
                   className="w-full h-full p-2"
                />

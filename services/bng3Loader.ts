@@ -1266,13 +1266,76 @@ export async function runFiniteActionsWithSession(
   return mapHostResponseToSimulationResults(resp, callResult.buffers);
 }
 
+const FINITE_ONE_PHASE_MODEL_SUBBLOCK_START =
+  /^\s*begin\s+(parameters|molecule\s+types|seed\s+species|species|observables|reaction\s+rules|functions|compartments|energy\s+patterns|population\s+maps|groups)\b/i;
+const FINITE_ONE_PHASE_MODEL_SUBBLOCK_END =
+  /^\s*end\s+(parameters|molecule\s+types|seed\s+species|species|observables|reaction\s+rules|functions|compartments|energy\s+patterns|population\s+maps|groups)\b/i;
+const FINITE_ONE_PHASE_STRUCTURAL_LINE = /^\s*(begin|end)\s+(model|actions)\b/i;
+const FINITE_ONE_PHASE_SIMULATE_ACTION =
+  /^(\s*)(simulate(?:_ode|_ssa|_pla|_psa|_nf|_nfnext)?)\s*\(/i;
+const FINITE_ONE_PHASE_ANY_ACTION = /^\s*[a-z_][a-z0-9_]*\s*\(/i;
+
+/**
+ * Work around an upstream bng3_finite session_run_actions/session_parameter_scan
+ * `mode: 'one_phase'` quirk: when a model's very first action is `simulate*(`
+ * without any preceding `generate_network(...)` (e.g., the default AB model),
+ * bng3_finite ignores `phase_options.t_end` and `n_steps` and falls back to the
+ * authored `simulate` horizon (and rejects `sample_times` beyond it).
+ * Prepending `generate_network({overwrite=>1})` right before that first
+ * `simulate*(` makes `mode: 'one_phase'` honor `phase_options` faithfully.
+ */
+export function normalizeBnglSourceForFiniteOnePhase(bnglSource: string): string {
+  const lineEnding = bnglSource.includes('\r\n') ? '\r\n' : '\n';
+  const lines = bnglSource.split(/\r?\n/);
+  let inModelSubblock = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const codeOnly = rawLine.replace(/#.*$/, '').trim();
+    if (!codeOnly) continue;
+
+    if (inModelSubblock) {
+      if (FINITE_ONE_PHASE_MODEL_SUBBLOCK_END.test(codeOnly)) {
+        inModelSubblock = false;
+      }
+      continue;
+    }
+
+    if (FINITE_ONE_PHASE_MODEL_SUBBLOCK_START.test(codeOnly)) {
+      inModelSubblock = true;
+      continue;
+    }
+
+    if (FINITE_ONE_PHASE_STRUCTURAL_LINE.test(codeOnly)) {
+      continue;
+    }
+
+    const simMatch = FINITE_ONE_PHASE_SIMULATE_ACTION.exec(rawLine);
+    if (simMatch) {
+      const indent = simMatch[1] ?? '';
+      lines.splice(i, 0, `${indent}generate_network({overwrite=>1})`);
+      return lines.join(lineEnding);
+    }
+
+    if (FINITE_ONE_PHASE_ANY_ACTION.test(codeOnly)) {
+      // Another action (e.g., generate_network or setConcentration) already precedes simulate*.
+      return bnglSource;
+    }
+  }
+
+  return bnglSource;
+}
+
 export async function runFiniteActionsWithBng3(
   params: RunFiniteActionsParams,
   loadOptions?: Bng3LoadOptions,
 ): Promise<Bng3SimulationResults> {
   const client = await getBng3Client('bng3_finite', loadOptions);
+  const effectiveSource = params.mode === 'one_phase'
+    ? normalizeBnglSourceForFiniteOnePhase(params.bnglSource)
+    : params.bnglSource;
   const opened = client.sessionOpen({
-    bngl_source: params.bnglSource,
+    bngl_source: effectiveSource,
     source_name: params.sourceName ?? 'inline.bngl',
     ...(params.parameterOverrides ? { parameter_overrides: params.parameterOverrides } : {}),
     ...(params.speciesOverrides ? { species_overrides: params.speciesOverrides } : {}),
@@ -1436,8 +1499,11 @@ export async function parameterScanWithBng3(
   loadOptions?: Bng3LoadOptions,
 ): Promise<Bng3ParameterScanResults> {
   const client = await getBng3Client('bng3_finite', loadOptions);
+  const effectiveSource = params.mode === 'one_phase'
+    ? normalizeBnglSourceForFiniteOnePhase(params.bnglSource)
+    : params.bnglSource;
   const opened = client.sessionOpen({
-    bngl_source: params.bnglSource,
+    bngl_source: effectiveSource,
     source_name: params.sourceName ?? 'inline.bngl',
     ...(params.parameterOverrides ? { parameter_overrides: params.parameterOverrides } : {}),
     ...(params.speciesOverrides ? { species_overrides: params.speciesOverrides } : {}),

@@ -385,9 +385,9 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   if (!model) return null;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 h-full overflow-hidden">
+    <div className="flex flex-col @[900px]:flex-row gap-6 h-full min-h-0 overflow-y-auto @[900px]:overflow-hidden">
       {/* Sidebar: Configuration */}
-      <div className="w-full lg:w-80 flex flex-col gap-6 overflow-y-auto lg:pr-2 flex-shrink-0">
+      <div className="w-full @[900px]:w-80 flex flex-col gap-6 @[900px]:overflow-y-auto @[900px]:pr-2 flex-shrink-0">
         <Card className="p-5 border-t-4 border-t-indigo-500 shadow-sm">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm uppercase tracking-tight">ABC-SMC Control</h3>
@@ -588,9 +588,9 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col gap-6 overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col gap-6 @[900px]:overflow-y-auto">
         <Card className="p-4 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
               Experimental Data Editor
             </h3>
@@ -634,10 +634,11 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                          csv += rowVals.join(', ') + '\n';
                        }
 
+                       setError(null);
                        setDataInput(csv);
                      } catch (e) {
                        console.error("Auto-generate failed", e);
-                       setDataInput(DEFAULT_DATA);
+                       setError('Failed to generate synthetic data: ' + (e instanceof Error ? e.message : String(e)));
                      }
                    }}
                  >

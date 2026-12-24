@@ -803,9 +803,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   }
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 h-full min-h-0">
+    <div className="flex flex-col @[900px]:flex-row gap-6 h-full min-h-0 overflow-y-auto @[900px]:overflow-hidden">
       {/* Sidebar - Configuration */}
-      <div className="lg:w-80 flex-shrink-0 space-y-4 overflow-y-auto pr-2">
+      <div className="w-full @[900px]:w-80 flex-shrink-0 space-y-4 @[900px]:overflow-y-auto @[900px]:pr-2">
         <Card className="p-4 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
             1. Select Parameters
@@ -976,11 +976,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 space-y-6 overflow-y-auto">
+      <div className="flex-1 min-w-0 space-y-6 @[900px]:overflow-y-auto">
         {/* Experimental Data Editor - show when not results or as collapsible */}
         {(!result || isRunning) && (
           <Card className="p-4 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                 Experimental Data Editor
               </h3>

@@ -211,3 +211,42 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 
 - **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
 - **[LOW / Upstream BNG3 WASM]** Upstream BNG3 WASM still logs ANTLR `<EOF>` stderr to `console.error` during routine runs (`0` uncaught `pageerror`s).
+
+
+---
+
+## 2026-12-24 — Live Site Exploratory Audit (`https://ruleworld.github.io/bngplayground/`)
+
+- **Base commit:** `origin/main` (`ff9a96e7`; no open `fix/live-audit-*` PRs; deduplicated against open PRs `#1211`, `#1212`, `#1213`).
+- **Random models tested from live Model Gallery (plus default `AB` and broken/empty editor inputs):**
+  1. `Compartment Organelle Exchange` (*Feature Demos & NFsim* — compartmental ODE): loaded, parsed, simulated cleanly (`observables.gdat`: 203 lines, `species.csv`: 202 lines, ZIP verified via `jszip`).
+  2. `Barua 2013` (*Published Models* — ODE): loaded, parsed, simulated cleanly (`observables.gdat`: 2,503 lines, ZIP verified via `jszip`).
+  3. `ABp Approx` (*Tutorials* — ODE): loaded, parsed, simulated cleanly (`observables.gdat`: 1,003 lines, `species.csv`: 1,002 lines, all 6 editor exports `BNGL`/`SBML`/`SED-ML`/`OMEX`/`NET`/`ODE` verified).
+  4. `Stites 2015` (*Feature Demos & NFsim* — unbounded polymerization): parsed with 0 errors and surfaced clear memory-exhaustion guidance (`max_iter`/`max_agg`/`simulate_nf`).
+- **Controls & tabs exercised (`1280x800`, Explorer closed & open — `0` uncaught `pageerror`s):**
+  - **Header & modals:** Code / Designer Mode, Explorer toggle, inline rename (blank guard), Share, BNGL Syntax Guide, About, Theme toggle, Hide/Expand panels.
+  - **Editor toolbar, options & broken inputs:** Models gallery (categories + search), Format, Parse, Run, Simulation Options popover (`T End`/`Steps` negative/blank fuzzing + valid override check), Parameter Sliders, all 6 Editor exports (`BNGL`, `SBML`, `SED-ML`, `OMEX`, `NET`, `ODE`), empty editor, gibberish syntax, and undeclared product rule.
+  - **Time Courses & Network (all 5 subtabs):** Linear/Log scales, Reset View, Results Export Dialog (`Current view` & `Full result` ZIP inspected via `jszip`), Contact Map, Regulatory, Rules, Influence, Analysis.
+  - **Analysis dropdown (all 18 tabs, pre-run & post-run + numeric fuzzing + Explorer-open clipping check):** Parameter Scan, Local Sensitivity, Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory (`Run SSA with Firing Log` — 767 firing events), Trajectory Explorer, Flux Analysis, Rule Cartoons, What-If Compare, Verification, Model Explorer, Jupyter Export, Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Created Browser Project (`roundtrip_test`), tweaked Simulation Options (`T End = 42`, `Steps = 84`), closed project, reopened from Recent Projects, verified Simulation Options persisted.
+
+### Findings Fixed in This PR
+
+1. **[HIGH / Scientific & UX] `bng3_finite` `mode: 'one_phase'` silently ignores `t_end`/`n_steps` and crashes on `sample_times` whenever a model's first action is `simulate*` without a preceding `generate_network` — breaking default `AB` Simulation Options, `Profile Likelihood`, `Parameter Scan`, `Parameter Estimation`, and `Steady State`**
+   - **Repro:** On the default `AB` model (`simulate({method=>"ode",t_end=>10,n_steps=>200})`, no `generate_network`), set `T End = 50, Steps = 50` in Options and click `Run` -> exported `observables.gdat` still stops at `t = 10` (`201` rows). Open `Analysis -> Profile Likelihood` on `AB` and click `Start Analysis` -> immediately crashes with `[SIMULATION_ERROR] (simulation) sample_times cannot extend beyond t_end`. On `A() -> 0` (`k=0.1, A0=100`, authored `t_end=>10`), `parameterScanWithBng3(mode: 'one_phase', t_end: 50)` returned `A(10) = 36.79` instead of `A(50) = 0.674`.
+   - **Fix:** Added exported `normalizeBnglSourceForFiniteOnePhase` in `services/bng3Loader.ts` (prepends `generate_network({overwrite=>1})` immediately before a leading `simulate*(` action only when no preceding action exists) and applied it for `mode: 'one_phase'` in `runFiniteActionsWithBng3`, `parameterScanWithBng3`, and `runWithPersistentSession` (`services/bnglWorker.ts`, keyed separately from `authored` sessions).
+2. **[HIGH / Layout & Clickability] `ProfileLikelihoodTab`, `ABCSMCTab`, and `ParameterEstimationTab` break layout at `1280x800` — making `Auto-Generate` unclickable under `Waiting for Analysis` and clipping `Auto-Generate`/`Clear` off-screen (`right: 1417px`) when Explorer is open**
+   - **Repro:** At `1280x800` with Explorer closed, open `Analysis -> Profile Likelihood` -> `xl:flex-row` + nested `xl:grid-cols-2` squeezes `Experimental Data Editor` into ~122px so `Waiting for Analysis` covers and intercepts clicks on `Auto-Generate`. With Explorer open, `Auto-Generate` (`right: 1351px`) and `Clear` (`right: 1417px`) clip past `1280px` in all three inference tabs.
+   - **Fix:** Marked the Visualization Panel content region as `@container` (`components/VisualizationPanel.tsx`), switched `ProfileLikelihoodTab`, `ABCSMCTab`, and `ParameterEstimationTab` from viewport breakpoints (`lg:`/`xl:`) to container-width breakpoints (`@[900px]:flex-row`, `@[900px]:w-80`, `@[960px]:grid-cols-2`), added `min-w-0` on main panes and `flex-wrap gap-2` on editor headers, and surfaced `Auto-Generate` failures in `ABCSMCTab` via `setError(...)` instead of silently overwriting with `DEFAULT_DATA`.
+3. **[HIGH / Beginner UX] `ProfileLikelihoodTab` lacks pre-run data/observable mismatch guards and disabled-button guidance**
+   - **Repro:** Load any model whose observables are not `A, B` (or clear CSV data, or uncheck all parameters) in `Analysis -> Profile Likelihood` -> `Start Analysis` either stays enabled until crashing or disables with zero tooltip/inline hint.
+   - **Fix:** Added reactive CSV/observable validation and plain-English `disabledReason` in `components/tabs/ProfileLikelihoodTab.tsx`, wired `disabled={!canRun}` and `title={disabledReason}` on both sidebar and `EmptyState` `Start Analysis` buttons, and rendered an inline `role="alert"` guidance message whenever inputs are incomplete or mismatched.
+4. **[HIGH / Beginner UX] `Designer Mode` (`DesignerPanelContent`) snaps cleared text back to the default template and dead-clicks `Sync and Visualize` on unrecognized input with zero feedback**
+   - **Repro:** Switch to `Designer Mode`, clear the `Natural Language Input` textarea -> `useEffect` immediately overwrites it back to the Lck/TCR starter template. Type unrecognized text (`"totally invalid random gibberish 12345 ???"`) -> `Sync and Visualize` remains enabled and clicking it silently does nothing.
+   - **Fix:** Initialized `DEFAULT_TEXT` only once on initial mount in `components/DesignerPanelContent.tsx` so clearing stays empty (with a one-click `Load Example` button), added exported `getDesignerGrammarSyncState`, disabled both expanded and collapsed `Sync and Visualize` buttons with `title={reason}` when no valid statements exist, and rendered an inline `role="alert"` / `role="status"` banner explaining what to fix.
+
+### Remaining Non-Blocking Observations
+
+- **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
+- **[MEDIUM / RuleHub Data]** A `Mitra 2019` gallery variant failed parse with `Unknown parameter dependency 'a0__FREE' referenced by 'a0'` (RuleHub model fixture, out of scope for BNG Playground repo edits).
+- **[LOW / Upstream BNG3 WASM]** Upstream `bng3_finite` `mode: 'one_phase'` quirk (workaround implemented in `services/bng3Loader.ts`) should also be fixed upstream in `RuleWorld/BNG3`.

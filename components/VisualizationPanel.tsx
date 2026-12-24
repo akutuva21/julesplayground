@@ -519,7 +519,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
 
 
       {/* Content Panels */}
-      <div className="flex-1 min-h-0 flex flex-col p-4 overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col p-4 overflow-hidden @container">
         {isLoadingAuxiliary && (
           <div className="mb-2 text-xs text-slate-500 dark:text-slate-300" role="status">Loading requested simulation data…</div>
         )}
