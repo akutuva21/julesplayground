@@ -75,6 +75,23 @@ export interface ParameterScanServiceOptions {
   observableNames?: string[];
 }
 
+const abortErrorFor = (signal: AbortSignal): DOMException =>
+  new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
+
+/** Let one caller stop waiting on a shared request without cancelling it for others. */
+function withCallerAbort<T>(shared: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return shared;
+  if (signal.aborted) return Promise.reject(abortErrorFor(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortErrorFor(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    shared.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
 class BnglService {
   private worker?: Worker;
   private messageId = 0;
@@ -517,6 +534,22 @@ class BnglService {
     } catch (err) {
       return Promise.reject(err);
     }
+    // When the source belongs to the active parsed model, replay it through the
+    // same cached simulate path as the base run so authored protocols
+    // (multi-phase actions, setConcentration, method selection) match. Scan
+    // points stay transient and do not replace the retained slider overrides.
+    const activeModel = this.retainedModel;
+    if (activeModel && bnglSource === this.retainedSource) {
+      const mergedOverrides = { ...(this.retainedParameterOverrides ?? {}), ...(parameterOverrides ?? {}) };
+      return this.prepareModel(activeModel, requestOptions).then((modelId) =>
+        this.simulateCached(
+          modelId,
+          Object.keys(mergedOverrides).length > 0 ? mergedOverrides : undefined,
+          options,
+          requestOptions,
+        ),
+      );
+    }
     return this.runActions(bnglSource, {
       parameterOverrides,
       mode: 'one_phase',
@@ -785,7 +818,7 @@ class BnglService {
       && this.lastCachedModelRevision === model.cacheRevision
       && this.lastCachedModelPromise
     ) {
-      return this.lastCachedModelPromise;
+      return withCallerAbort(this.lastCachedModelPromise, requestOptions?.signal);
     }
 
     const previousPromise = this.lastCachedModelPromise;
@@ -818,10 +851,12 @@ class BnglService {
 
       const source = this.resolveModelSource(model);
       const cachePayload = source !== undefined ? { model, source } : { model };
+      // The cached transfer is shared by later callers, so one caller's abort
+      // must not cancel it; each caller's wait is aborted independently below.
       const response = await this.postMessage<{ modelId: number }>(
         'cache_model',
         cachePayload as unknown as { model: BNGLModel },
-        { ...requestOptions, description: 'Cache model' },
+        { timeoutMs: requestOptions?.timeoutMs, description: 'Cache model' },
       );
       const modelId = response.modelId;
       if (this.modelCacheRequestId === cacheRequestId) {
@@ -833,7 +868,7 @@ class BnglService {
       throw error;
     });
     this.lastCachedModelPromise = cachePromise;
-    return cachePromise;
+    return withCallerAbort(cachePromise, requestOptions?.signal);
   }
 
   /**

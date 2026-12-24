@@ -188,3 +188,29 @@ Branch `fix/daily-redteam-2026-12-21` targets `main` at `341cc5db`. No preceding
   - `npx vitest run --config vitest.full.config.ts tests/bng3-analysis-interchange-parity.spec.ts tests/ssa-correctness.spec.ts`: PASS (2/2 files, 11/11 tests)
   - `npm run build:quick` + `npm run build:verify`: PASS
   - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK)
+
+---
+
+## 2026-12-24
+
+Branch `fix/daily-redteam-2026-12-24` targets `main` at `ff9a96e7`. No red-team PR was open, so this does not stack on an earlier one. Checked for duplicates against open PRs #1211 (Trajectory Explorer) and #1212 (perf/UX). Lane 1 (WASM solver and WebWorker lifecycle) was the only lane not hunted in the previous two runs.
+
+### Reproductions and fixes
+
+1. **What-If comparisons dropped authored protocol phases.** `bnglService.simulateWithSourceOverrides` always ran one ODE phase from t = 0. For a model that simulated to t = 5, called `setConcentration("A()",100)` and continued to t = 10, the base run returned 11 rows. The comparison returned only 6 rows, ending at t = 5, so the panel's index-based merge had no comparison values after the concentration step. When the source matches the active parsed model, the service now uses the same cached `simulate` path as the base run. The comparison overrides are layered on the retained slider overrides and are not retained afterwards. With k unchanged, the comparison now matches the base run point for point. With k doubled, it gives 100·e^(−0.4·5) at t = 10. See `tests/services/comparisonSourceOverrides.spec.ts` (real BNG3 WASM). The local `BNG2.pl` oracle could not run because `run_network` is missing. The expected values are analytic.
+2. **Aborting one caller cancelled a shared model-cache request.** `prepareModel` shares one `cache_model` request across concurrent callers, such as a main run alongside a slider or What-If solve, but it posted the request with the first caller's `AbortSignal`. Cancelling the main run therefore rejected the concurrent solve with `AbortError`. The shared request is now posted without a caller signal, keeping its timeout, and each caller's wait is aborted independently. See `tests/services/prepareModelSharedAbort.spec.ts`.
+
+### Found, not fixed (needs upstream BNG3)
+
+- When a multi-phase stochastic protocol runs in BNG3's `authored` mode, the explicit `seed` is ignored. `session_run_actions` has no seed override in that mode (`cpp/host/host_finite.cpp`, `handleSessionRunActions`). Two Trajectory Explorer ensembles run with `seed: 42` on a two-phase SSA model gave different trajectories. Members still differ within an ensemble, but results cannot be reproduced. This needs a BNG3 host-contract change: a seed override in `authored` mode.
+
+### Probed
+
+- `BnglWorkerPool`: abort and replace, shared-memory ensemble slots and seed offsets in `one_phase` mode. No new issues beyond those fixed on 2026-12-21.
+- Persistent-session compartment overrides: a test with a zero-order synthesis rule showed no volume effect for a `compartment_overrides` change. It was inconclusive and is not reported as a bug.
+
+### Verification
+
+- Type-check, changed-file ESLint (0 errors), suppression budget and dead-code ratchet passed.
+- Fast suite: 125 files, 1,132 tests passed. Full safe suite: 91 files, 923 tests passed.
+- Quick build and `build:verify` passed (97 chunks, 7 BNG3 WASM artifacts, 0 legacy). The Chromium BNG3 smoke test passed.
