@@ -517,6 +517,22 @@ class BnglService {
     } catch (err) {
       return Promise.reject(err);
     }
+    // When the source belongs to the active parsed model, replay it through the
+    // same cached simulate path as the base run so authored protocols
+    // (multi-phase actions, setConcentration, method selection) match. Scan
+    // points stay transient and do not replace the retained slider overrides.
+    const activeModel = this.retainedModel;
+    if (activeModel && bnglSource === this.retainedSource) {
+      const mergedOverrides = { ...(this.retainedParameterOverrides ?? {}), ...(parameterOverrides ?? {}) };
+      return this.prepareModel(activeModel, requestOptions).then((modelId) =>
+        this.simulateCached(
+          modelId,
+          Object.keys(mergedOverrides).length > 0 ? mergedOverrides : undefined,
+          options,
+          requestOptions,
+        ),
+      );
+    }
     return this.runActions(bnglSource, {
       parameterOverrides,
       mode: 'one_phase',
