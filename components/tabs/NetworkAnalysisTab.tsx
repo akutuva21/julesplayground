@@ -673,20 +673,20 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
               </div>
 
               {/* Legend */}
-              <div className="flex items-center gap-3 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700 flex-wrap" role="list" aria-label="Graph legend">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase">Legend</span>
+              <div className="flex items-center gap-3 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 flex-wrap" role="group" aria-label="Graph legend">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</span>
                 {Array.from({ length: Math.min(result.communityCount, 6) }, (_, i) => (
                   <div key={i} className="flex items-center gap-1">
                     <div className="w-3 h-3 rounded-full border border-white/50" style={{ backgroundColor: communityColor(i, result.communityCount) }} />
                     <span className="text-xs text-slate-600 dark:text-slate-300">C{i}</span>
                   </div>
                 ))}
-                {result.communityCount > 6 && <span className="text-xs text-slate-400">+{result.communityCount - 6} more</span>}
+                {result.communityCount > 6 && <span className="text-xs text-slate-600 dark:text-slate-300">+{result.communityCount - 6} more</span>}
                 <div className="flex items-center gap-1 ml-2">
                   <div className="w-4 h-0 border-t border-slate-400" />
-                  <span className="text-xs text-slate-500 dark:text-slate-300">{directed ? 'directed edge' : 'edge'}</span>
+                  <span className="text-xs text-slate-600 dark:text-slate-300">{directed ? 'directed edge' : 'edge'}</span>
                 </div>
-                <span className="text-xs text-slate-400 italic">size ∝ PageRank</span>
+                <span className="text-xs text-slate-600 dark:text-slate-300 italic">size ∝ PageRank</span>
               </div>
             </div>
 
@@ -697,7 +697,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
               </div>
               <div className="p-2 flex-1" style={{ minHeight: 280 }}>
                 {degreeHistogram.length === 0 ? (
-                  <div className="flex items-center justify-center h-full text-slate-400 text-xs">No degree data</div>
+                  <div className="flex items-center justify-center h-full text-slate-600 dark:text-slate-300 text-xs">No degree data</div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={degreeHistogram} margin={{ top: 8, right: 12, bottom: 28, left: 0 }}>
@@ -726,7 +726,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
               <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
                 <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
                   {hasPerNodeCentrality ? 'Node Centrality Metrics' : 'Node Degree & Hub Metrics'}
-                  <span className="ml-2 font-normal text-slate-400 dark:text-slate-300">— click column headers to sort</span>
+                  <span className="ml-2 font-normal text-slate-600 dark:text-slate-300">— click column headers to sort</span>
                 </div>
                 <div className="overflow-x-auto max-h-72 overflow-y-auto">
                   <table className="w-full text-xs">

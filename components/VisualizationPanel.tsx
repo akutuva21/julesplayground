@@ -43,16 +43,23 @@ interface VisualizationPanelProps {
 const TabButton: React.FC<{
   active: boolean;
   onClick: () => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
+  tabIndex?: number;
+  buttonRef?: React.Ref<HTMLButtonElement>;
   children: React.ReactNode;
   id?: string;
   ariaControls?: string;
-}> = ({ active, onClick, children, id, ariaControls }) => (
+}> = ({ active, onClick, onKeyDown, tabIndex, buttonRef, children, id, ariaControls }) => (
   <button
+    ref={buttonRef}
+    type="button"
     role="tab"
     aria-selected={active}
+    tabIndex={tabIndex}
     id={id}
     aria-controls={ariaControls}
     onClick={onClick}
+    onKeyDown={onKeyDown}
     className={`whitespace-nowrap py-2 px-3 border-b-2 font-medium text-sm transition-colors ${active
       ? 'border-teal-700 text-teal-700 dark:text-teal-400 dark:border-teal-400'
       : 'border-transparent text-slate-600 hover:text-slate-800 dark:text-slate-300 hover:border-slate-300 dark:hover:text-slate-100 dark:hover:border-slate-600'
@@ -400,17 +407,47 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     })();
   }, [activeTab, model, results, onRequestPreparedNetwork, onRequestSpeciesData]);
 
+  const primaryTabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const handlePrimaryTabKeyDown = (index: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const tabCount = 2;
+    let nextIndex: number | null = null;
+    if (e.key === 'ArrowRight') nextIndex = (index + 1) % tabCount;
+    else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + tabCount) % tabCount;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = tabCount - 1;
+    if (nextIndex === null) return;
+    e.preventDefault();
+    setActiveTab(nextIndex);
+    primaryTabRefs.current[nextIndex]?.focus();
+  };
+
   return (
     <div role="region" aria-label="Visualization panel" className="flex h-full min-h-0 flex-col gap-0 border rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm relative">
       {/* Header / Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 shrink-0 rounded-t-lg min-w-0">
         <nav className="flex flex-wrap items-center space-x-1 min-w-0" aria-label="Visualization views">
           <div className="flex flex-wrap items-center space-x-1 min-w-0" role="tablist" aria-label="Tabs">
-            <TabButton active={activeTab === 0} onClick={() => setActiveTab(0)} id="viz-tab-0" ariaControls="viz-tabpanel-0">
+            <TabButton
+              active={activeTab === 0}
+              onClick={() => setActiveTab(0)}
+              onKeyDown={(e) => handlePrimaryTabKeyDown(0, e)}
+              tabIndex={activeTab === 1 ? -1 : 0}
+              buttonRef={(el) => { primaryTabRefs.current[0] = el; }}
+              id="viz-tab-0"
+              ariaControls="viz-tabpanel-0"
+            >
               📈 Time Courses
             </TabButton>
 
-            <TabButton active={activeTab === 1} onClick={() => setActiveTab(1)} id="viz-tab-1" ariaControls="viz-tabpanel-1">
+            <TabButton
+              active={activeTab === 1}
+              onClick={() => setActiveTab(1)}
+              onKeyDown={(e) => handlePrimaryTabKeyDown(1, e)}
+              tabIndex={activeTab === 1 ? 0 : -1}
+              buttonRef={(el) => { primaryTabRefs.current[1] = el; }}
+              id="viz-tab-1"
+              ariaControls="viz-tabpanel-1"
+            >
               🔗 Network
             </TabButton>
           </div>
