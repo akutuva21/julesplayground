@@ -16,6 +16,27 @@ vi.mock('../../components/ResultsExportDialog', () => ({
     <output data-testid="settings">{JSON.stringify(descriptor.settings)}</output>,
 }));
 
+vi.mock('umap-js', () => ({
+  UMAP: class {
+    fit(matrix: number[][]) { return matrix.map((_, i) => [i, i]); }
+  },
+}));
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: React.PropsWithChildren) => <>{children}</>,
+  ScatterChart: ({ children }: React.PropsWithChildren) => <svg>{children}</svg>,
+  CartesianGrid: () => null,
+  XAxis: () => null,
+  YAxis: () => null,
+  Tooltip: () => null,
+  Scatter: ({ data, shape }: {
+    data: unknown[];
+    shape: (props: { payload: unknown }) => React.ReactElement;
+  }) => <>{data.map(payload => shape({ payload }))}</>,
+}));
+vi.mock('../../components/charts/TimeSeriesChart', () => ({
+  TimeSeriesChart: ({ data }: { data: SimulationResults['data'] }) => <span>Final A = {data[1].A}</span>,
+}));
+
 const model: BNGLModel = {
   name: 'Decay', parameters: { k: 0.1 }, moleculeTypes: [], species: [],
   observables: [{ name: 'A', type: 'Molecules', pattern: 'A()' }],
@@ -57,4 +78,15 @@ it.each([
   change(label, '42');
   const settings = JSON.parse(screen.getByTestId('settings').textContent!);
   expect(settings.ensemble[key]).toBe(expected);
+});
+
+it('numbers map points like exported GDAT files while selecting the matching array index', async () => {
+  setup(5);
+  await run();
+  const points = screen.getAllByRole('button', { name: /^Run #/ });
+  expect(points[0].getAttribute('aria-label')).toMatch(/^Run #1:/);
+  expect(points[4].getAttribute('aria-label')).toMatch(/^Run #5:/);
+  fireEvent.keyDown(points[1], { key: 'Enter' });
+  expect(screen.getByText(/Trajectory Overview: Run #2/)).toBeTruthy();
+  expect(screen.getByText('Final A = 8')).toBeTruthy();
 });

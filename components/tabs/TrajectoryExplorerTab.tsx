@@ -337,7 +337,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 : ensembleResults.length;
 
             const results: RunData[] = Array.from({ length: runCount }, (_, i) => ({
-                id: i,
+                id: i + 1,
             }));
             const resultObservables = (isSharedEnsembleResultsHandle(ensembleResults)
                 ? ensembleResults.headers
