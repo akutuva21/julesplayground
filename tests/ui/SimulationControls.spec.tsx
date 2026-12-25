@@ -205,3 +205,44 @@ describe('stochastic simulation options', () => {
     if (method === 'psa') expect(onRun.mock.calls[0][0].poplevel).toBe(100);
   });
 });
+
+describe('simulation seed lifetime', () => {
+  it('keeps per-method seeds until Reset clears all four overrides', async () => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    const methods = ['SSA', 'PLA', 'PSA', 'NFsim'];
+    const select = async (method: string) => {
+      fireEvent.click(screen.getByLabelText(`Select ${method} method`));
+      return screen.findByLabelText('Seed');
+    };
+    for (const [index, method] of methods.entries()) {
+      fireEvent.change(await select(method), { target: { value: String(42 + index) } });
+    }
+    expect(await select('SSA')).toHaveValue(42);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    for (const method of methods) {
+      expect(await select(method)).toHaveValue(null);
+      fireEvent.click(screen.getByLabelText('Run simulation'));
+      expect(onRun.mock.lastCall?.[0].seed).toBeUndefined();
+    }
+    expect(onRun).toHaveBeenCalledTimes(4);
+  });
+
+  it('clears a temporary seed when changing files, but keeps it across reparses', async () => {
+    const controls = (file: string) => (
+      <SimulationControls
+        onRun={vi.fn()} isSimulating={false} modelExists controlsScopeKey={file}
+        simulationMethod="ssa" savedControls={{ method: 'ssa', tEnd: '10', nSteps: '20' }}
+        model={{ simulationOptions: { t_end: 10, n_steps: 20 } }}
+      />
+    );
+    const { rerender } = render(controls('first.bngl'));
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    fireEvent.change(await screen.findByLabelText('Seed'), { target: { value: '123' } });
+    rerender(controls('first.bngl'));
+    expect(screen.getByLabelText('Seed')).toHaveValue(123);
+    rerender(controls('second.bngl'));
+    expect(screen.getByLabelText('Seed')).toHaveValue(null);
+  });
+});

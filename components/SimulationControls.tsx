@@ -136,12 +136,21 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   const [equilibrate, setEquilibrate] = useState(savedControls?.equilibrate ?? '');
   const [nfsimSeed, setNfsimSeed] = useState('');
 
+  // Seeds are temporary overrides, separate from saved project controls.
+  const clearSeedOverrides = () => {
+    setSsaSeed('');
+    setPlaSeed('');
+    setPsaSeed('');
+    setNfsimSeed('');
+  };
+
   const scopeChanged = controlsScopeKey !== prevScopeKey;
   const savedChanged = savedControls !== prevSavedControls;
   const modelChanged = model !== prevModel;
   const methodChanged = method !== prevMethod;
 
   if (scopeChanged || savedChanged || modelChanged || methodChanged) {
+    if (scopeChanged) clearSeedOverrides();
     if (scopeChanged || savedChanged) {
       if (savedControls) {
         const nextDefaults = resolveSimulationControlDefaults(model, savedControls.method);
@@ -226,6 +235,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   };
 
   const handleResetDefaults = () => {
+    clearSeedOverrides();
     const nextDefaults = resolveSimulationControlDefaults(model, defaultMethod);
     setLocalMethod(defaultMethod);
     onMethodChange?.(defaultMethod);
