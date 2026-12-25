@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import {
   ComposedChart,
   Line,
@@ -11,6 +11,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { formatValue } from '../../src/utils/formatValue';
+import { DEFAULT_MAX_CHART_POINTS, decimateChartData } from '../../src/utils/chartDecimation';
 import { InlineLegend } from './InteractiveLegend';
 
 export interface TimeSeriesSeries {
@@ -96,6 +97,8 @@ function buildLogTicks(minLog: number, maxLog: number, maxTicks = 8): number[] {
   return ticks.length >= 2 ? ticks : decades;
 }
 
+const DEFAULT_MARGIN = { top: 20, right: 30, left: 30, bottom: 85 };
+
 /**
  * Standard TimeSeriesChart for BioNetGen simulation results.
  * Abstracted for UI consistency across the app.
@@ -110,7 +113,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
   yAxisLabel = 'Concentration',
   xAxisKey = 'time',
   height = '100%',
-  margin = { top: 20, right: 30, left: 30, bottom: 85 }, // Optimized bottom margin for legend
+  margin = DEFAULT_MARGIN, // Optimized bottom margin for legend
   syncId,
   showGrid = false,
   animationDuration = 300,
@@ -121,55 +124,63 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
 }) => {
   const [zoomHistory, setZoomHistory] = useState<ZoomDomain[]>([]);
   const [selection, setSelection] = useState<ZoomDomain | null>(null);
+  const selectionRef = useRef<ZoomDomain | null>(null);
   const [xAxisScale, setXAxisScale] = useState<'linear' | 'log'>('linear');
   const [yAxisScale, setYAxisScale] = useState<'linear' | 'log'>('linear');
 
-  const handleLegendClick = (name: string) => {
+  const handleLegendClick = useCallback((name: string) => {
     if (onSeriesToggle) {
       onSeriesToggle(name);
     }
-  };
+  }, [onSeriesToggle]);
 
-  const handleLegendDoubleClick = (name: string) => {
+  const handleLegendDoubleClick = useCallback((name: string) => {
     if (onSeriesIsolate) {
       onSeriesIsolate(name);
     }
-  };
+  }, [onSeriesIsolate]);
 
-  const handleMouseDown = (e: any) => {
+  const handleMouseDown = useCallback((e: any) => {
     if (!allowZoom) return;
     if (e && e.activeLabel) {
-      setSelection({
+      const next: ZoomDomain = {
         x1: e.activeLabel, x2: e.activeLabel,
         y1: 'dataMin', y2: 'dataMax'
-      });
+      };
+      selectionRef.current = next;
+      setSelection(next);
     }
-  };
+  }, [allowZoom]);
 
-  const handleMouseMove = (e: any) => {
-    if (selection && e && e.activeLabel) {
-      setSelection({ ...selection, x2: e.activeLabel });
+  const handleMouseMove = useCallback((e: any) => {
+    const active = selectionRef.current;
+    if (active && e && e.activeLabel) {
+      const next: ZoomDomain = { ...active, x2: e.activeLabel };
+      selectionRef.current = next;
+      setSelection(next);
     }
-  };
+  }, []);
 
-  const handleMouseUp = () => {
-    if (selection) {
-      const { x1, x2 } = selection;
+  const handleMouseUp = useCallback(() => {
+    const active = selectionRef.current;
+    if (active) {
+      const { x1, x2 } = active;
       if (typeof x1 === 'number' && typeof x2 === 'number' && Math.abs(x1 - x2) > 0.001) {
-        setZoomHistory([...zoomHistory, {
+        setZoomHistory((history) => [...history, {
           x1: Math.min(x1, x2),
           x2: Math.max(x1, x2),
           y1: 'dataMin',
           y2: 'dataMax'
         }]);
       }
+      selectionRef.current = null;
       setSelection(null);
     }
-  };
+  }, []);
 
-  const handleDoubleClick = () => {
+  const handleDoubleClick = useCallback(() => {
     setZoomHistory([]);
-  };
+  }, []);
 
   const currentDomain = zoomHistory.length > 0 ? zoomHistory[zoomHistory.length - 1] : undefined;
 
@@ -285,6 +296,48 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     return buildLogTicks(lo, hi);
   }, [effectiveYAxisDomain, yAxisScale]);
 
+  const hasScatterSeries = useMemo(
+    () => series.some((s) => s.type === 'scatter'),
+    [series],
+  );
+
+  // Decimate large line-only trajectories on the visual chart layer while preserving exact
+  // per-series min/max envelopes and full resolution when zoomed into a sub-window.
+  // Charts containing scatter observations stay un-decimated so no data points are dropped.
+  const displayPlotData = useMemo(() => {
+    if (hasScatterSeries) return plotData;
+    const activeDataKeys: string[] = [];
+    for (let i = 0; i < series.length; i++) {
+      const name = series[i].name;
+      if (!visibleSeries || visibleSeries.has(name)) {
+        activeDataKeys.push(yAxisScale === 'log' ? `__${name}` : name);
+      }
+    }
+    const zoomRange =
+      currentDomain && typeof currentDomain.x1 === 'number' && typeof currentDomain.x2 === 'number'
+        ? ([currentDomain.x1, currentDomain.x2] as const)
+        : undefined;
+    return decimateChartData(plotData, displayXKey, activeDataKeys, DEFAULT_MAX_CHART_POINTS, zoomRange);
+  }, [currentDomain, displayXKey, hasScatterSeries, plotData, series, visibleSeries, yAxisScale]);
+
+  // Disable SVG path animations on large datasets to avoid Recharts render thrashing
+  const shouldAnimate = animationDuration > 0 && displayPlotData.length <= 500 && series.length <= 12;
+
+  const chartMargin = useMemo(
+    () => ({ ...margin, bottom: 25 }),
+    [margin],
+  );
+
+  const xTickFormatter = useCallback(
+    (v: unknown) => formatValue(xAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v)),
+    [xAxisScale],
+  );
+
+  const yTickFormatter = useCallback(
+    (v: unknown) => formatValue(yAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v)),
+    [yAxisScale],
+  );
+
   // Manual legend payload to keep it outside the SVG coordinate space (avoids squishing)
   const legendPayload = useMemo(() => series.map(s => ({
     value: s.name,
@@ -302,8 +355,8 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
       <div className="flex-1 min-h-[160px] relative">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={160}>
           <ComposedChart 
-            data={plotData} 
-            margin={{ ...margin, bottom: 25 }} // Axis labels need some space but not legend anymore
+            data={displayPlotData} 
+            margin={chartMargin} // Axis labels need some space but not legend anymore
             syncId={syncId}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
@@ -316,7 +369,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
               type="number"
               ticks={xTicks}
               interval="preserveStartEnd"
-              tickFormatter={(v) => formatValue(xAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v))}
+              tickFormatter={xTickFormatter}
               axisLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
               tickLine={{ stroke: '#94a3b8' }}
               tick={{ fill: '#334155', fontSize: 12, fontWeight: 500 }}
@@ -333,7 +386,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
             />
             <YAxis
               scale="linear"
-              tickFormatter={(v) => formatValue(yAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v))}
+              tickFormatter={yTickFormatter}
               axisLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
               tickLine={{ stroke: '#94a3b8' }}
               tick={{ fill: '#334155', fontSize: 12, fontWeight: 500 }}
@@ -368,6 +421,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
                     fill={s.color}
                     hide={!isVisible}
                     animationDuration={animationDuration}
+                    isAnimationActive={shouldAnimate}
                   />
                 );
               }
@@ -383,7 +437,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
                   dot={s.dot ?? false}
                   animationDuration={animationDuration}
                   hide={!isVisible}
-                  isAnimationActive={true}
+                  isAnimationActive={shouldAnimate}
                 />
               );
             })}
