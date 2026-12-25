@@ -337,6 +337,18 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
   const methodErrors: string[] = [];
   const methodOptions: Partial<SimulationOptions> = {};
+  if (method === 'ode') {
+    for (const [key, raw] of [['atol', atol], ['rtol', rtol]] as const) {
+      const value = raw.trim();
+      if (!value) continue;
+      const tolerance = Number(value);
+      if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)
+          || !Number.isFinite(tolerance) || tolerance <= 0) {
+        methodErrors.push(`Enter a positive, finite ${key} value (for example, 1e-6).`);
+      }
+      methodOptions[key] = tolerance;
+    }
+  }
   if (method === 'ssa' || method === 'pla' || method === 'psa' || method === 'nf') {
     const seed = { ssa: ssaSeed, pla: plaSeed, psa: psaSeed, nf: nfsimSeed }[method];
     if (seed.trim()) {
@@ -381,8 +393,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     const baseOptions: SimulationOptions = {
       method: method,
       solver: method === 'ode' ? (solver as any) : undefined,
-      atol: atol ? parseFloat(atol) : undefined,
-      rtol: rtol ? parseFloat(rtol) : undefined,
       t_end: sanitized.t_end,
       n_steps: sanitized.n_steps,
       includeInfluence: method === 'ssa' ? includeInfluence : undefined,

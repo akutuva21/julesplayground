@@ -246,3 +246,36 @@ describe('simulation seed lifetime', () => {
     expect(screen.getByLabelText('Seed')).toHaveValue(null);
   });
 });
+
+describe('ODE tolerance overrides', () => {
+  it.each([
+    ['atol', '1e-6mM'], ['rtol', '1e-'], ['rtol', '0'], ['atol', '-1'],
+    ['rtol', 'Infinity'], ['atol', '0x10'], ['rtol', '1e999'],
+  ])('rejects invalid %s = %s', async (label, value) => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists simulationMethod="ode" />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(label);
+  });
+
+  it('keeps ODE overrides editable without leaking them into Auto or stochastic runs', async () => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists defaultMethod="ode" />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    fireEvent.change(await screen.findByLabelText('atol'), { target: { value: ' 1e-7 ' } });
+    fireEvent.change(screen.getByLabelText('rtol'), { target: { value: '2E-4' } });
+    for (const method of ['Auto', 'SSA', 'PLA', 'PSA', 'NFsim']) {
+      fireEvent.click(screen.getByLabelText(`Select ${method} method`));
+      fireEvent.click(screen.getByLabelText('Run simulation'));
+      expect(onRun.mock.lastCall?.[0].atol).toBeUndefined();
+      expect(onRun.mock.lastCall?.[0].rtol).toBeUndefined();
+    }
+    fireEvent.click(screen.getByLabelText('Select ODE method'));
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).toHaveBeenCalledTimes(6);
+    expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ atol: 1e-7, rtol: 2e-4 }));
+  });
+});
