@@ -136,12 +136,21 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   const [equilibrate, setEquilibrate] = useState(savedControls?.equilibrate ?? '');
   const [nfsimSeed, setNfsimSeed] = useState('');
 
+  // Seeds are temporary overrides, separate from saved project controls.
+  const clearSeedOverrides = () => {
+    setSsaSeed('');
+    setPlaSeed('');
+    setPsaSeed('');
+    setNfsimSeed('');
+  };
+
   const scopeChanged = controlsScopeKey !== prevScopeKey;
   const savedChanged = savedControls !== prevSavedControls;
   const modelChanged = model !== prevModel;
   const methodChanged = method !== prevMethod;
 
   if (scopeChanged || savedChanged || modelChanged || methodChanged) {
+    if (scopeChanged) clearSeedOverrides();
     if (scopeChanged || savedChanged) {
       if (savedControls) {
         const nextDefaults = resolveSimulationControlDefaults(model, savedControls.method);
@@ -226,6 +235,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   };
 
   const handleResetDefaults = () => {
+    clearSeedOverrides();
     const nextDefaults = resolveSimulationControlDefaults(model, defaultMethod);
     setLocalMethod(defaultMethod);
     onMethodChange?.(defaultMethod);
@@ -325,8 +335,54 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
   const validation = validateSimulationControlOptions({ tEnd, nSteps });
 
+  const methodErrors: string[] = [];
+  const methodOptions: Partial<SimulationOptions> = {};
+  if (method === 'ode') {
+    for (const [key, raw] of [['atol', atol], ['rtol', rtol]] as const) {
+      const value = raw.trim();
+      if (!value) continue;
+      const tolerance = Number(value);
+      if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)
+          || !Number.isFinite(tolerance) || tolerance <= 0) {
+        methodErrors.push(`Enter a positive, finite ${key} value (for example, 1e-6).`);
+      }
+      methodOptions[key] = tolerance;
+    }
+  }
+  if (method === 'ssa' || method === 'pla' || method === 'psa' || method === 'nf') {
+    const seed = { ssa: ssaSeed, pla: plaSeed, psa: psaSeed, nf: nfsimSeed }[method];
+    if (seed.trim()) {
+      methodOptions.seed = Number(seed);
+      if (!Number.isSafeInteger(methodOptions.seed) || methodOptions.seed < 0) {
+        methodErrors.push('Seed must be a non-negative whole number.');
+      }
+    }
+  }
+  if (method === 'psa') {
+    methodOptions.poplevel = poplevel.trim() ? Number(poplevel) : 100;
+    if (!Number.isFinite(methodOptions.poplevel) || methodOptions.poplevel <= 0) {
+      methodErrors.push('Pop Level must be a positive number.');
+    }
+  }
+  if (method === 'nf') {
+    for (const [key, value] of [['utl', utl], ['gml', gml]] as const) {
+      if (!value.trim()) continue;
+      const limit = Number(value);
+      if (!Number.isSafeInteger(limit) || limit < 1) {
+        methodErrors.push(`${key.toUpperCase()} must be a positive whole number.`);
+      }
+      methodOptions[key] = limit;
+    }
+    if (equilibrate.trim()) {
+      methodOptions.equilibrate = Number(equilibrate);
+      if (!Number.isFinite(methodOptions.equilibrate) || methodOptions.equilibrate < 0) {
+        methodErrors.push('Equilibrate must be a finite, non-negative number.');
+      }
+    }
+  }
+
   const handleRun = () => {
-    if (!validation.isValid) {
+    if (!validation.isValid || methodErrors.length > 0) {
       setShowOptions(true);
       return;
     }
@@ -337,8 +393,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     const baseOptions: SimulationOptions = {
       method: method,
       solver: method === 'ode' ? (solver as any) : undefined,
-      atol: atol ? parseFloat(atol) : undefined,
-      rtol: rtol ? parseFloat(rtol) : undefined,
       t_end: sanitized.t_end,
       n_steps: sanitized.n_steps,
       includeInfluence: method === 'ssa' ? includeInfluence : undefined,
@@ -346,35 +400,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
     assertSupportedSolver(baseOptions.solver);
 
-    // Add method-specific options
-    if (method === 'ssa') {
-      onRun({
-        ...baseOptions,
-        seed: ssaSeed ? parseInt(ssaSeed) : undefined,
-      } as any);
-    } else if (method === 'pla') {
-      onRun({
-        ...baseOptions,
-        seed: plaSeed ? parseInt(plaSeed) : undefined,
-      } as any);
-    } else if (method === 'psa') {
-      onRun({
-        ...baseOptions,
-        poplevel: poplevel ? parseInt(poplevel) : 100,
-        seed: psaSeed ? parseInt(psaSeed) : undefined,
-      } as any);
-    } else if (method === 'nf') {
-      onRun({
-        ...baseOptions,
-        utl: utl ? parseInt(utl) : undefined,
-        gml: gml ? parseInt(gml) : undefined,
-        equilibrate: equilibrate ? parseFloat(equilibrate) : undefined,
-        seed: nfsimSeed ? parseInt(nfsimSeed) : undefined,
-        // Note: verbose logging is handled internally by NFsim services
-      } as any);
-    } else {
-      onRun(baseOptions);
-    }
+    onRun({ ...baseOptions, ...methodOptions });
   };
 
   // Summary text showing current config
@@ -581,6 +607,12 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 />
               </Suspense>
             )}
+
+            {methodErrors.map(message => (
+              <p key={message} role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                {message}
+              </p>
+            ))}
 
             <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
               <span>

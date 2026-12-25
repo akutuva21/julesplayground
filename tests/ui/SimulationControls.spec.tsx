@@ -156,3 +156,126 @@ describe('SimulationControls helpers', () => {
     );
   });
 });
+
+describe('stochastic simulation options', () => {
+  it.each([
+    ['ssa', 'ssa-seed', { seed: 2000 }],
+    ['pla', 'pla-seed', { seed: 2000 }],
+    ['psa', 'psa-seed', { seed: 2000, poplevel: 100 }],
+    ['nf', 'nfsim-seed', { seed: 2000, utl: 1000, gml: 1000000 }],
+  ] as const)('submits complete numeric values for %s', async (method, seedId, expected) => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists simulationMethod={method} />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    const seed = await screen.findByLabelText('Seed');
+    expect(seed.id).toBe(`sim-${seedId}`);
+    fireEvent.change(seed, { target: { value: '2e3' } });
+    if (method === 'psa') {
+      fireEvent.change(screen.getByLabelText('Pop Level'), { target: { value: '1e2' } });
+    }
+    if (method === 'nf') {
+      fireEvent.change(screen.getByLabelText('UTL'), { target: { value: '1e3' } });
+      fireEvent.change(screen.getByLabelText(/^GML/), { target: { value: '1e6' } });
+    }
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ method, ...expected }));
+  });
+
+  it.each([
+    ['ssa', 'Seed', '7.9'],
+    ['pla', 'Seed', '-1'],
+    ['psa', 'Pop Level', '0'],
+    ['nf', 'UTL', '2.5'],
+    ['nf', 'GML', '-10'],
+    ['nf', 'Equilibrate', '-1'],
+  ] as const)('blocks invalid %s %s and allows correction', async (method, label, invalid) => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists simulationMethod={method} />);
+    const toggle = screen.getByLabelText('Configure simulation options');
+    fireEvent.click(toggle);
+    fireEvent.change(await screen.findByLabelText(new RegExp(`^${label}`)), { target: { value: invalid } });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(label);
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), { target: { value: '' } });
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).toHaveBeenCalledOnce();
+    expect(onRun.mock.calls[0][0].seed).toBeUndefined();
+    if (method === 'psa') expect(onRun.mock.calls[0][0].poplevel).toBe(100);
+  });
+});
+
+describe('simulation seed lifetime', () => {
+  it('keeps per-method seeds until Reset clears all four overrides', async () => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    const methods = ['SSA', 'PLA', 'PSA', 'NFsim'];
+    const select = async (method: string) => {
+      fireEvent.click(screen.getByLabelText(`Select ${method} method`));
+      return screen.findByLabelText('Seed');
+    };
+    for (const [index, method] of methods.entries()) {
+      fireEvent.change(await select(method), { target: { value: String(42 + index) } });
+    }
+    expect(await select('SSA')).toHaveValue(42);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    for (const method of methods) {
+      expect(await select(method)).toHaveValue(null);
+      fireEvent.click(screen.getByLabelText('Run simulation'));
+      expect(onRun.mock.lastCall?.[0].seed).toBeUndefined();
+    }
+    expect(onRun).toHaveBeenCalledTimes(4);
+  });
+
+  it('clears a temporary seed when changing files, but keeps it across reparses', async () => {
+    const controls = (file: string) => (
+      <SimulationControls
+        onRun={vi.fn()} isSimulating={false} modelExists controlsScopeKey={file}
+        simulationMethod="ssa" savedControls={{ method: 'ssa', tEnd: '10', nSteps: '20' }}
+        model={{ simulationOptions: { t_end: 10, n_steps: 20 } }}
+      />
+    );
+    const { rerender } = render(controls('first.bngl'));
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    fireEvent.change(await screen.findByLabelText('Seed'), { target: { value: '123' } });
+    rerender(controls('first.bngl'));
+    expect(screen.getByLabelText('Seed')).toHaveValue(123);
+    rerender(controls('second.bngl'));
+    expect(screen.getByLabelText('Seed')).toHaveValue(null);
+  });
+});
+
+describe('ODE tolerance overrides', () => {
+  it.each([
+    ['atol', '1e-6mM'], ['rtol', '1e-'], ['rtol', '0'], ['atol', '-1'],
+    ['rtol', 'Infinity'], ['atol', '0x10'], ['rtol', '1e999'],
+  ])('rejects invalid %s = %s', async (label, value) => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists simulationMethod="ode" />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(label);
+  });
+
+  it('keeps ODE overrides editable without leaking them into Auto or stochastic runs', async () => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists defaultMethod="ode" />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    fireEvent.change(await screen.findByLabelText('atol'), { target: { value: ' 1e-7 ' } });
+    fireEvent.change(screen.getByLabelText('rtol'), { target: { value: '2E-4' } });
+    for (const method of ['Auto', 'SSA', 'PLA', 'PSA', 'NFsim']) {
+      fireEvent.click(screen.getByLabelText(`Select ${method} method`));
+      fireEvent.click(screen.getByLabelText('Run simulation'));
+      expect(onRun.mock.lastCall?.[0].atol).toBeUndefined();
+      expect(onRun.mock.lastCall?.[0].rtol).toBeUndefined();
+    }
+    fireEvent.click(screen.getByLabelText('Select ODE method'));
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).toHaveBeenCalledTimes(6);
+    expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ atol: 1e-7, rtol: 2e-4 }));
+  });
+});
