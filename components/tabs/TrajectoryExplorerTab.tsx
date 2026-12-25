@@ -361,22 +361,26 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 return;
             }
 
-            const umapLoaded = await umapReadyPromise;
-            if (controller.signal.aborted) {
-                return;
-            }
-            if (typeof umapLoaded === 'function') {
-                setUmapConstructor(() => umapLoaded);
-                setUmapLoadError(null);
-            } else if (umapLoaded && 'error' in umapLoaded) {
-                setUmapLoadError(umapLoaded.error);
-            } else {
-                setUmapLoadError(null);
-            }
-
             const runCount = isSharedEnsembleResultsHandle(ensembleResults)
                 ? ensembleResults.runCount
                 : ensembleResults.length;
+
+            if (runCount > 3) {
+                const umapLoaded = await umapReadyPromise;
+                if (controller.signal.aborted) {
+                    return;
+                }
+                if (typeof umapLoaded === 'function') {
+                    setUmapConstructor(() => umapLoaded);
+                    setUmapLoadError(null);
+                } else if (umapLoaded && 'error' in umapLoaded) {
+                    setUmapLoadError(umapLoaded.error);
+                } else {
+                    setUmapLoadError(null);
+                }
+            } else {
+                setUmapLoadError(null);
+            }
 
             const results: RunData[] = Array.from({ length: runCount }, (_, i) => ({
                 id: i + 1,
