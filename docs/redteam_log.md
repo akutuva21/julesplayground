@@ -214,3 +214,26 @@ Branch `fix/daily-redteam-2026-12-24` targets `main` at `ff9a96e7`. No red-team 
 - Type-check, changed-file ESLint (0 errors), suppression budget and dead-code ratchet passed.
 - Fast suite: 125 files, 1,132 tests passed. Full safe suite: 91 files, 923 tests passed.
 - Quick build and `build:verify` passed (97 chunks, 7 BNG3 WASM artifacts, 0 legacy). The Chromium BNG3 smoke test passed.
+
+---
+
+## 2026-12-25
+
+Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team PR was open, so this does not stack on an earlier one. Checked for duplicates against open PRs #1215 (Run-button seed and tolerance inputs) and #1216 (perf/UX). The previous two runs covered lanes 1, 3 and 4, so this run took lane 2 (parser and serialization: the editor's parameter-slider parser) and lane 5 (visualization: Compact Rules and contact-map rule overlays).
+
+### Reproductions and fixes
+
+1. **Parameter sliders misread BNG2 parameter syntax.** `parseParameters` (`src/utils/bnglManipulation.ts`) took `parseFloat` of the second token. For `kr 2*kf` it showed a slider at 2, and dragging rewrote the line to `5*kf`, which changed a coefficient inside the expression. `kd 1e-3/60` was shown as 0.001. The `name = value`, `name=value`, indexed (`1 kcat 4`) and labelled (`lbl: Km 7e2`) forms that BNG2's `ParamList::readString` accepts got no slider at all. Only numeric-literal parameters are now slider-editable, using the BNG2 line grammar. `ParameterPanel` now uses the shared literal rewriter instead of its own regex. The `@ts-nocheck` in the file was removed. See `tests/utils/parameterSliderGrammar.spec.ts`.
+2. **Crosslinking bonds were missing from Compact Rules and rule overlays.** `extractBonds` keyed bonds only by endpoint type. A rule that adds a second bond of a type already present, such as FceRI crosslinking `Lig(l!1,l).Rec(a!1) + Rec(a) -> Lig(l!1,l!2).Rec(a!1).Rec(a!2)`, showed no bind in Compact Rules and no added bond in the overlay's reaction center. The reverse rule showed no unbind. `BondInfo` now records a count for each side, and `compactRuleBuilder` and `buildRuleOverlays` compare those counts. This is the same multiplicity problem fixed in `arGraphBuilder` on 2026-12-19. See `tests/visualization/bondMultiplicity.spec.ts`.
+3. **State changes on repeated component names were dropped.** `detectStateChanges` stored one state for each component name. For `R(Y~0,Y~0) -> R(Y~P,Y~0)` the last copy of `Y` overwrote the first, so the phosphorylation did not appear in Compact Rules or in the overlay's state transitions, which feed the influence graph. A state is now kept for each copy, and copies are compared in order of appearance. See `tests/visualization/stateChangeRepeatedSites.spec.ts`.
+
+### Probed
+
+- `src/utils/experimentalData.ts` CSV overlay parser and `src/utils/download.ts` CSV writer: the round trip for app-exported tables is consistent. No Medium+ issue found.
+- `services/visualization/regulatoryGraphBuilder.ts`: has no callers in the app (`networkGraphPayload.ts` defines its own builder), so it was not pursued.
+
+### Verification
+
+- Type-check, suppression budget and dead-code ratchet passed. Changed-file ESLint found 0 errors. Workspace lint still reports 166 errors, all in files this PR does not touch.
+- Fast suite: 131 files, 1,162 tests passed.
+- Quick build and `build:verify` passed (103 chunks, 7 BNG3 WASM artifacts, 0 legacy).
