@@ -81,6 +81,8 @@ export function validatePKPDConfig(input: {
   dose: string;
   route: RouteType;
   infusionDuration: string;
+  dosingInterval?: number;
+  nDoses?: number;
   therapeuticMin: string;
   therapeuticMax: string;
 }): PKPDValidation {
@@ -102,6 +104,14 @@ export function validatePKPDConfig(input: {
     const parsedDuration = Number(trimmedDuration);
     if (!trimmedDuration || !Number.isFinite(parsedDuration) || parsedDuration <= 0) {
       errors.infusionDuration = 'Enter an Infusion Duration greater than 0 hr (e.g., 1).';
+    } else if (
+      typeof input.nDoses === 'number' &&
+      input.nDoses > 1 &&
+      typeof input.dosingInterval === 'number' &&
+      input.dosingInterval > 0 &&
+      parsedDuration >= input.dosingInterval
+    ) {
+      errors.infusionDuration = `Infusion Duration must be shorter than the dosing interval (${input.dosingInterval} hr).`;
     }
   }
 
@@ -137,6 +147,30 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
   const [therapeuticMinInput, setTherapeuticMinInput] = useState('');
   const [therapeuticMaxInput, setTherapeuticMaxInput] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [generatedSignature, setGeneratedSignature] = useState<string | null>(null);
+
+  const handleModelTypeChange = useCallback((nextType: PKModelType) => {
+    setModelType(nextType);
+    if ((nextType === 'one_compartment_oral' || nextType === 'two_compartment_oral') && (route === 'iv_bolus' || route === 'iv_infusion')) {
+      setRoute('oral');
+    } else if ((nextType === 'one_compartment_iv' || nextType === 'two_compartment_iv') && (route === 'oral' || route === 'subcutaneous')) {
+      setRoute('iv_bolus');
+    }
+  }, [route]);
+
+  const handleRouteChange = useCallback((nextRoute: RouteType) => {
+    setRoute(nextRoute);
+    if (nextRoute === 'oral' || nextRoute === 'subcutaneous') {
+      if (modelType === 'one_compartment_iv') setModelType('one_compartment_oral');
+      else if (modelType === 'two_compartment_iv') setModelType('two_compartment_oral');
+    } else if (nextRoute === 'iv_bolus' || nextRoute === 'iv_infusion') {
+      if (modelType === 'one_compartment_oral') setModelType('one_compartment_iv');
+      else if (modelType === 'two_compartment_oral') setModelType('two_compartment_iv');
+    }
+  }, [modelType]);
+
+  const currentConfigSignature = `${modelType}|${route}|${drugName.trim()}|${doseInput.trim()}|${dosingInterval}|${nDoses}|${route === 'iv_infusion' ? infusionDurationInput.trim() : ''}`;
+  const scheduleDirty = Boolean(generatedSignature && generatedSignature !== currentConfigSignature);
 
   const validationErrors = useMemo(
     () => validatePKPDConfig({
@@ -144,10 +178,12 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
       dose: doseInput,
       route,
       infusionDuration: infusionDurationInput,
+      dosingInterval,
+      nDoses,
       therapeuticMin: therapeuticMinInput,
       therapeuticMax: therapeuticMaxInput,
     }),
-    [drugName, doseInput, route, infusionDurationInput, therapeuticMinInput, therapeuticMaxInput],
+    [drugName, doseInput, route, infusionDurationInput, dosingInterval, nDoses, therapeuticMinInput, therapeuticMaxInput],
   );
   const generationErrors = useMemo(
     () => [
@@ -205,11 +241,16 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
     try {
       const { generatePKModel } = await import('../../services/analysis/pkpd/PKTemplates');
       if (generatePKModel) {
+        const tEnd = dosingEvents.length > 1
+          ? dosingEvents[dosingEvents.length - 1].time + (dosingInterval || 24) * 2
+          : 48;
         const result = generatePKModel({
           type: modelType,
           drugName: drugName.trim(),
           route,
           parameters: { Dose: dose },
+          dosingEvents,
+          tEnd,
         });
 
         if (!result?.bnglCode?.trim()) {
@@ -221,17 +262,15 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         });
 
         onCodeChange(result.bnglCode);
+        setGeneratedSignature(currentConfigSignature);
 
-        // Auto-simulate after generating model so charts populate.
-        const tEnd = dosingEvents.length > 1
-          ? dosingEvents[dosingEvents.length - 1].time + (dosingInterval || 24) * 2
-          : 48;
+        // Auto-simulate after generating model so charts populate using the authored dosing actions.
         onSimulate({ method: 'ode', t_end: tEnd, n_steps: 500 }, parsedModel, result.bnglCode);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Model generation failed');
     }
-  }, [hasGenerationError, generationErrors, modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval]);
+  }, [hasGenerationError, generationErrors, modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval, currentConfigSignature]);
 
   // Compute PK metrics from results via BNG3 NCA when Worker/bnglService available
   React.useEffect(() => {
@@ -375,13 +414,13 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <div>
             <label htmlFor="pkpd-model" className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">PK Model</label>
-            <Select id="pkpd-model" value={modelType} onChange={e => setModelType(e.target.value as PKModelType)}>
+            <Select id="pkpd-model" value={modelType} onChange={e => handleModelTypeChange(e.target.value as PKModelType)}>
               {MODEL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
           </div>
           <div>
             <label htmlFor="pkpd-route" className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">Route</label>
-            <Select id="pkpd-route" value={route} onChange={e => setRoute(e.target.value as RouteType)}>
+            <Select id="pkpd-route" value={route} onChange={e => handleRouteChange(e.target.value as RouteType)}>
               {ROUTE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
           </div>
@@ -428,6 +467,14 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
             className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
           >
             {generationErrors.join(' ')}
+          </div>
+        )}
+        {!hasGenerationError && scheduleDirty && (
+          <div
+            role="status"
+            className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
+          >
+            PK settings or dosing schedule changed — click <strong>Generate Model</strong> to regenerate and simulate.
           </div>
         )}
       </Card>
@@ -516,12 +563,24 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
               Dosing Schedule
             </h3>
             <div className="space-y-1 mb-3">
-              {DOSING_PRESETS.map(preset => (
-                <button key={preset.name} onClick={() => applyDosingPreset(preset)}
-                  className="w-full text-left px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300">
-                  {preset.name}
-                </button>
-              ))}
+              {DOSING_PRESETS.map(preset => {
+                const isSelected = dosingInterval === preset.interval && nDoses === preset.nDoses;
+                return (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => applyDosingPreset(preset)}
+                    className={`w-full text-left px-2 py-1 text-xs rounded border transition-colors ${
+                      isSelected
+                        ? 'bg-primary/10 border-primary text-primary font-semibold dark:bg-primary/20 dark:text-primary-200'
+                        : 'border-transparent hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {preset.name}
+                  </button>
+                );
+              })}
             </div>
             {route === 'iv_infusion' && (
               <div className="mb-3">

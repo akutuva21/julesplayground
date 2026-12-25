@@ -3,7 +3,7 @@
  * Runs two simulations with different parameters and shows results together.
  */
 
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { Card } from './ui/Card';
 import { Button } from './ui/Button';
@@ -37,10 +37,13 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
     model,
     baseResults,
   });
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
 
   if (prevSync.model !== model || prevSync.baseResults !== baseResults) {
     const modelChanged = prevSync.model !== model;
     setPrevSync({ model, baseResults });
+    setIsComparing(false);
     setComparisonResults(null);
     setAppliedComparison(null);
     setComparisonModelSource(null);
@@ -51,6 +54,14 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
       }
     }
   }
+
+  useEffect(() => {
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [model, baseResults]);
 
   // Convert parameters Record to array for easier UI handling
   const parameterEntries = model ? Object.entries(model.parameters) : [];
@@ -68,11 +79,23 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
     return getSimulationOptionsFromParsedModel(model, 'default');
   }, [model]);
 
+  const handleCancelComparison = useCallback(() => {
+    runGenerationRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsComparing(false);
+  }, []);
+
   const runComparison = useCallback(async () => {
     if (!model || !effectiveSelectedParam) return;
 
     const targetParam = effectiveSelectedParam;
     const targetFactor = comparisonFactor;
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const runId = ++runGenerationRef.current;
 
     setIsComparing(true);
     setError(null);
@@ -99,26 +122,41 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
           source,
           { [targetParam]: newValue },
           comparisonOptions,
-          { description: `Comparison: ${targetParam} × ${targetFactor}` }
+          { description: `Comparison: ${targetParam} × ${targetFactor}`, signal: controller.signal }
         );
       } else {
         results = await bnglService.simulatePreparedWithOverrides(
           { [targetParam]: newValue },
           comparisonOptions,
-          { description: `Comparison: ${targetParam} × ${targetFactor}` },
+          { description: `Comparison: ${targetParam} × ${targetFactor}`, signal: controller.signal },
           model
         );
+      }
+
+      if (controller.signal.aborted || runGenerationRef.current !== runId) {
+        return;
       }
 
       setComparisonResults(results);
       setAppliedComparison({ param: targetParam, factor: targetFactor });
       setComparisonModelSource(bnglText || null);
     } catch (err) {
+      if (controller.signal.aborted || runGenerationRef.current !== runId) {
+        return;
+      }
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Comparison failed');
       setComparisonResults(null);
       setAppliedComparison(null);
     } finally {
-      setIsComparing(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (runGenerationRef.current === runId) {
+        setIsComparing(false);
+      }
     }
   }, [bnglText, comparisonFactor, defaultComparisonOptions, effectiveSelectedParam, model, simulationOptions]);
 
@@ -328,20 +366,49 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
           </select>
         </div>
 
-        <div className="flex items-end">
+        <div className="flex items-end gap-2">
           <Button
             onClick={runComparison}
             disabled={!effectiveSelectedParam || isComparing || !baseResults}
+            title={
+              !baseResults
+                ? 'Run a simulation first to enable What-If comparison.'
+                : !effectiveSelectedParam
+                  ? 'Select a parameter to modify first.'
+                  : isComparing
+                    ? 'Comparison simulation is currently running.'
+                    : 'Run What-If comparison'
+            }
             variant="primary"
           >
             {isComparing && <LoadingSpinner className="w-4 h-4 mr-2" />}
             {isComparing ? 'Comparing...' : 'Compare'}
           </Button>
+          {isComparing && (
+            <Button variant="danger" onClick={handleCancelComparison}>
+              Cancel
+            </Button>
+          )}
         </div>
       </div>
 
+      {baseResults && !effectiveSelectedParam && !mergedData && (
+        <p className="mb-4 text-xs text-slate-600 dark:text-slate-300">
+          Select a parameter above and choose a multiplier, then click <strong>Compare</strong>.
+        </p>
+      )}
+
+      {effectiveSelectedParam && model.parameters[effectiveSelectedParam] === 0 && (
+        <div
+          role="status"
+          className="mb-4 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
+        >
+          Parameter <strong>{effectiveSelectedParam}</strong> is currently 0, so multiplying by {comparisonFactor}× keeps it at 0. Set a non-zero baseline value in the editor to observe a change.
+        </div>
+      )}
+
       {error && (
-        <div className="mb-4 p-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-sm rounded">
+        <div role="alert" className="mb-4 p-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-sm rounded">
           {error}
         </div>
       )}
