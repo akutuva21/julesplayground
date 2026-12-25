@@ -103,36 +103,60 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     <div className="flex flex-col border-b border-stone-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/70 shrink-0">
       <div className="flex items-center justify-between gap-2 px-1.5 py-1">
         {/* Scrollable Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1 scrollbar-none" role="tablist">
+        <nav
+          className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1 scrollbar-none"
+          aria-label="Open model tabs"
+          onKeyDown={(e) => {
+            if (tabs.length < 2) return;
+            const currentIndex = tabs.findIndex((t) => t.id === activeTabId);
+            const safeIdx = currentIndex >= 0 ? currentIndex : 0;
+            let nextIdx: number | null = null;
+            if (e.key === 'ArrowRight') nextIdx = (safeIdx + 1) % tabs.length;
+            else if (e.key === 'ArrowLeft') nextIdx = (safeIdx - 1 + tabs.length) % tabs.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = tabs.length - 1;
+            if (nextIdx === null) return;
+            e.preventDefault();
+            const nextTab = tabs[nextIdx];
+            onSelectTab(nextTab.id);
+            const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-editor-tab="true"]');
+            buttons[nextIdx]?.focus();
+          }}
+        >
           {tabs.map((tab) => {
             const isActive = tab.id === activeTabId;
             return (
               <div
                 key={tab.id}
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => onSelectTab(tab.id)}
-                title={tab.path ?? `${tab.title} (Scratch)`}
-                className={`group flex items-center gap-1.5 rounded px-2.5 py-1 text-xs cursor-pointer select-none shrink-0 max-w-[180px] transition-colors ${
+                className={`group flex items-center gap-1 rounded px-1.5 py-0.5 text-xs select-none shrink-0 max-w-[180px] transition-colors ${
                   isActive
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-sm ring-1 ring-slate-200 dark:ring-slate-700'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-700/50'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/50'
                 }`}
               >
-                {tab.isScratch && (
-                  <span className="text-[9px] font-bold uppercase text-indigo-500 shrink-0">
-                    TMP
-                  </span>
-                )}
-                <span className="truncate">{tab.title}</span>
-                {tab.saveState === 'dirty' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" title="Unsaved changes" />
-                )}
-                {tab.saveState === 'conflict' && (
-                  <span className="text-[10px] font-black text-rose-500 shrink-0" title="Conflict">
-                    !
-                  </span>
-                )}
+                <button
+                  type="button"
+                  data-editor-tab="true"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onSelectTab(tab.id)}
+                  title={tab.path ?? `${tab.title} (Scratch)`}
+                  className="flex items-center gap-1.5 min-w-0 px-1 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+                >
+                  {tab.isScratch && (
+                    <span className="text-[9px] font-bold uppercase text-indigo-600 dark:text-indigo-400 shrink-0">
+                      TMP
+                    </span>
+                  )}
+                  <span className="truncate">{tab.title}</span>
+                  {tab.saveState === 'dirty' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" title="Unsaved changes" />
+                  )}
+                  {tab.saveState === 'conflict' && (
+                    <span className="text-[10px] font-black text-rose-600 dark:text-rose-400 shrink-0" title="Conflict">
+                      !
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   aria-label={`Close ${tab.title}`}
@@ -140,14 +164,14 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                     e.stopPropagation();
                     onCloseTab(tab.id);
                   }}
-                  className="ml-0.5 rounded p-0.5 text-slate-400 opacity-60 group-hover:opacity-100 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-700 dark:hover:text-slate-200"
+                  className="rounded p-0.5 text-slate-500 dark:text-slate-300 opacity-75 group-hover:opacity-100 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
                 >
                   ×
                 </button>
               </div>
             );
           })}
-        </div>
+        </nav>
 
         {/* Save Status & Quick Actions */}
         {activeTab && pill && (

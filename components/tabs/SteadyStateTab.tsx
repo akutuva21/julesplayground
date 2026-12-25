@@ -224,24 +224,29 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
             </div>
           </div>
 
-          <div className="w-full" style={{ height: `${chartHeight}px` }}>
+          <div className="w-full text-slate-700 dark:text-slate-200" style={{ height: `${chartHeight}px` }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={finalStateData.data}
                 layout="vertical"
                 margin={{ top: 5, right: 30, left: 40, bottom: 5 }}
               >
-                <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={true} stroke="rgba(128, 128, 128, 0.2)" />
+                <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={true} stroke="currentColor" strokeOpacity={0.2} />
                 <XAxis
                   type="number"
                   tickFormatter={formatYAxisTick}
-                  label={{ value: 'Concentration', position: 'insideBottom', offset: -5, fill: '#334155', fontSize: 13, fontWeight: 'bold' }}
+                  tick={{ fill: 'currentColor', fontSize: 11 }}
+                  axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
+                  tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
+                  label={{ value: 'Concentration', position: 'insideBottom', offset: -5, fill: 'currentColor', fontSize: 13, fontWeight: 'bold' }}
                 />
                 <YAxis
                   dataKey="name"
                   type="category"
                   width={120}
-                  tick={{ fontSize: 11 }}
+                  tick={{ fill: 'currentColor', fontSize: 11 }}
+                  axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
+                  tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
                 />
                 <Tooltip
                   cursor={{ fill: 'rgba(0,0,0,0.05)' }}

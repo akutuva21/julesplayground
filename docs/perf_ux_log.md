@@ -310,3 +310,49 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
 - `npm run build:quick && npm run build:verify`: PASS (`index-CxDNGLf4.js` `382.71 kB` / `119.14 kB` gzip; 0 Vite chunk-size warnings)
 - `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-25
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-25` targeting `main` (`e57a702d`)
+- **Deduplication**: Avoided all files modified by open PR `#1215` (`components/SimulationControls.tsx`, `docs/chaos_audit_log.md`, `tests/ui/SimulationControls.spec.tsx`).
+
+### Tab Chunk Splitting & Large-Trajectory `TimeSeriesChart` Performance (Interleaved Chromium Measurement)
+
+| Metric | Baseline (`origin/main`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| `TrajectoryExplorerTab-*.js` chunk (raw / gzip, Vite build) | 124.35 kB / 35.78 kB | 34.60 kB / 10.99 kB | **-89.75 kB (-72.2% raw) / -24.79 kB (-69.3% gzip)** |
+| Live Chromium JS bytes transferred opening `Trajectory Explorer` (3-round median) | 197,167 B | 108,194 B | **-88,973 B (-45.1%)** |
+| `ParameterEstimationTab-*.js` chunk (raw / gzip, Vite build) | 35.26 kB / 10.61 kB | 30.20 kB / 8.95 kB | **-5.06 kB (-14.4% raw) / -1.66 kB (-15.6% gzip)** |
+| `TimeSeriesChart` 10,000-pt × 8-series initial mount + paint (5-round median) | 335.5 ms | 53.3 ms | **-282.2 ms (-84.1%, 6.29×)** |
+| `TimeSeriesChart` 10,000-pt × 8-series 5× legend visibility toggles (5-round median) | 774.4 ms | 156.1 ms | **-618.3 ms (-79.8%, 4.96×)** |
+| `TimeSeriesChart` rendered SVG `<path>` segments / string bytes (10,000-pt × 8 series) | 80,000 / 3.54 MB | 8,008 / 354.7 kB | **-90.0% vertices / -90.0% bytes** |
+
+#### Changes
+1. **Lazy-load `umap-js` (`+ ml-matrix` / `ml-levenberg-marquardt`) in `TrajectoryExplorerTab` and `petabImport` in `ParameterEstimationTab` (`components/tabs/TrajectoryExplorerTab.tsx`, `components/tabs/ParameterEstimationTab.tsx`)**:
+   - Dynamically imported `umap-js` (`90.13 kB` raw / `25.20 kB` gzip) concurrently with `bnglWorkerPool.runEnsemble` only when `ensembleSize > 3`, eliminating eager download/parsing of `ml-matrix` and `umap-js` on tab open or small ensembles (`<= 3` runs).
+   - Dynamically imported `services/bngl/petabImport.ts` (`5.71 kB` raw / `2.26 kB` gzip) when switching to or submitting PEtab mode instead of bundling it eagerly into `ParameterEstimationTab`.
+2. **Min-max envelope decimation, conditional SVG animation, and stabilized handlers in `TimeSeriesChart` (`components/charts/TimeSeriesChart.tsx`, `tests/ui/ChartDecimationAndPerf.spec.tsx`)**:
+   - Applied `decimateChartData` (`DEFAULT_MAX_CHART_POINTS = 1200`) to dense line-only trajectories while slicing to active X zoom bounds (restoring full resolution on zoom) and bypassing decimation whenever scatter observation series are present.
+   - Disabled expensive Recharts SVG path animations on large datasets (`>500` rows or `>12` series), hoisted `DEFAULT_MARGIN`, and stabilized event handlers/tick formatters with `useCallback`/`useMemo` so `InlineLegend` (`React.memo`) avoids redundant re-renders.
+
+### Playwright UX, Keyboard & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` interactive post-run views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[serious] color-contrast` on `TimeSeriesChart` scale toolbar (`opacity-80` + `text-slate-400`, `2.1:1` and `4.22:1`) | 6 nodes | **0** | Removed `opacity-80`, raised `Scale` label, zoom hint, tooltip header, and scale buttons to WCAG AA contrast in `components/charts/TimeSeriesChart.tsx`. |
+| `[serious] label-content-name-mismatch` on `TimeSeriesChart` `X: LINEAR` / `Y: LINEAR` scale buttons | 4 nodes | **0** | Aligned `aria-label` to start verbatim with visible text (`"X: LINEAR — toggle X-axis scale"`, `"Y: LINEAR — toggle Y-axis scale"`) in `components/charts/TimeSeriesChart.tsx`. |
+| Hardcoded dark SVG axis tick/label fills (`#0f172a` / `#334155`) invisible on dark backgrounds in `TimeSeriesChart` & `SteadyStateTab` | Present | **Fixed** | Switched axis labels, ticks, lines, and grid strokes to theme-aware `currentColor` inside `text-slate-700 dark:text-slate-200` containers (`components/charts/TimeSeriesChart.tsx`, `components/tabs/SteadyStateTab.tsx`). |
+| `[moderate] heading-order` (`<h4>UMAP inputs</h4>` skipping `<h3>`) in `TrajectoryExplorerTab` results view | 4 views | **0** | Promoted the three results-view section headings (`UMAP inputs`, `Trajectory Clusters`, `Trajectory Overview`) from `<h4>` to `<h3>` in `components/tabs/TrajectoryExplorerTab.tsx`. |
+| Missing WAI-ARIA Tabs keyboard navigation (`ArrowRight`/`ArrowLeft`/`Home`/`End` + roving `tabIndex`) in `DesignerPanelContent` (`Local Grammar` / `INDRA NLP` / `INDRA Database`) | 4/4 failed | **0/4** | Added `aria-label="Designer input mode"`, roving `tabIndex`, `ArrowRight`/`ArrowLeft`/`Home`/`End` focus & selection switching, and `role="tabpanel"` wiring in `components/DesignerPanelContent.tsx`. |
+| Unfocusable `<div role="tab">` with nested Close `<button>` in `EditorTabBar` | Present | **Fixed** | Replaced `<div role="tab">` with semantic `<nav aria-label="Open model tabs">` containing non-nested `<button>` tabs with `aria-current="page"` and `ArrowRight`/`ArrowLeft`/`Home`/`End` keyboard navigation (`components/workspace/EditorTabBar.tsx`). |
+| Post-fix live Playwright + axe interactive matrix (`light` & `dark` × `1440x900` & `1280x720`) | 10+ violations + 4 kbd failures | **0 violations / 0 kbd failures / 0 console errors / 0 overflow** | Verified live across post-simulation Time Courses, Compare, Parameter Scan, Trajectory Explorer, Steady State, PK/PD, Version History, BioModels modal, and Designer Mode. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 8 modified `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 122`, `types: 144 -> 138`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`128/128` files, `1160/1160` tests, including `6/6` in `tests/ui/ChartDecimationAndPerf.spec.tsx` and `37/37` in `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
+- `npm run build:quick && npm run build:verify`: PASS (`TrajectoryExplorerTab` `34.60 kB` / `10.99 kB` gzip; `ParameterEstimationTab` `30.20 kB` / `8.95 kB` gzip; `index` `383.34 kB` / `119.35 kB` gzip; 0 Vite chunk-size warnings)
+- `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)

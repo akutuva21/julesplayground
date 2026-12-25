@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import {
   ComposedChart,
   Line,
@@ -11,6 +11,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { formatValue } from '../../src/utils/formatValue';
+import { DEFAULT_MAX_CHART_POINTS, decimateChartData } from '../../src/utils/chartDecimation';
 import { InlineLegend } from './InteractiveLegend';
 
 export interface TimeSeriesSeries {
@@ -96,6 +97,8 @@ function buildLogTicks(minLog: number, maxLog: number, maxTicks = 8): number[] {
   return ticks.length >= 2 ? ticks : decades;
 }
 
+const DEFAULT_MARGIN = { top: 20, right: 30, left: 30, bottom: 85 };
+
 /**
  * Standard TimeSeriesChart for BioNetGen simulation results.
  * Abstracted for UI consistency across the app.
@@ -110,7 +113,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
   yAxisLabel = 'Concentration',
   xAxisKey = 'time',
   height = '100%',
-  margin = { top: 20, right: 30, left: 30, bottom: 85 }, // Optimized bottom margin for legend
+  margin = DEFAULT_MARGIN, // Optimized bottom margin for legend
   syncId,
   showGrid = false,
   animationDuration = 300,
@@ -121,55 +124,63 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
 }) => {
   const [zoomHistory, setZoomHistory] = useState<ZoomDomain[]>([]);
   const [selection, setSelection] = useState<ZoomDomain | null>(null);
+  const selectionRef = useRef<ZoomDomain | null>(null);
   const [xAxisScale, setXAxisScale] = useState<'linear' | 'log'>('linear');
   const [yAxisScale, setYAxisScale] = useState<'linear' | 'log'>('linear');
 
-  const handleLegendClick = (name: string) => {
+  const handleLegendClick = useCallback((name: string) => {
     if (onSeriesToggle) {
       onSeriesToggle(name);
     }
-  };
+  }, [onSeriesToggle]);
 
-  const handleLegendDoubleClick = (name: string) => {
+  const handleLegendDoubleClick = useCallback((name: string) => {
     if (onSeriesIsolate) {
       onSeriesIsolate(name);
     }
-  };
+  }, [onSeriesIsolate]);
 
-  const handleMouseDown = (e: any) => {
+  const handleMouseDown = useCallback((e: any) => {
     if (!allowZoom) return;
     if (e && e.activeLabel) {
-      setSelection({
+      const next: ZoomDomain = {
         x1: e.activeLabel, x2: e.activeLabel,
         y1: 'dataMin', y2: 'dataMax'
-      });
+      };
+      selectionRef.current = next;
+      setSelection(next);
     }
-  };
+  }, [allowZoom]);
 
-  const handleMouseMove = (e: any) => {
-    if (selection && e && e.activeLabel) {
-      setSelection({ ...selection, x2: e.activeLabel });
+  const handleMouseMove = useCallback((e: any) => {
+    const active = selectionRef.current;
+    if (active && e && e.activeLabel) {
+      const next: ZoomDomain = { ...active, x2: e.activeLabel };
+      selectionRef.current = next;
+      setSelection(next);
     }
-  };
+  }, []);
 
-  const handleMouseUp = () => {
-    if (selection) {
-      const { x1, x2 } = selection;
+  const handleMouseUp = useCallback(() => {
+    const active = selectionRef.current;
+    if (active) {
+      const { x1, x2 } = active;
       if (typeof x1 === 'number' && typeof x2 === 'number' && Math.abs(x1 - x2) > 0.001) {
-        setZoomHistory([...zoomHistory, {
+        setZoomHistory((history) => [...history, {
           x1: Math.min(x1, x2),
           x2: Math.max(x1, x2),
           y1: 'dataMin',
           y2: 'dataMax'
         }]);
       }
+      selectionRef.current = null;
       setSelection(null);
     }
-  };
+  }, []);
 
-  const handleDoubleClick = () => {
+  const handleDoubleClick = useCallback(() => {
     setZoomHistory([]);
-  };
+  }, []);
 
   const currentDomain = zoomHistory.length > 0 ? zoomHistory[zoomHistory.length - 1] : undefined;
 
@@ -285,6 +296,48 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     return buildLogTicks(lo, hi);
   }, [effectiveYAxisDomain, yAxisScale]);
 
+  const hasScatterSeries = useMemo(
+    () => series.some((s) => s.type === 'scatter'),
+    [series],
+  );
+
+  // Decimate large line-only trajectories on the visual chart layer while preserving exact
+  // per-series min/max envelopes and full resolution when zoomed into a sub-window.
+  // Charts containing scatter observations stay un-decimated so no data points are dropped.
+  const displayPlotData = useMemo(() => {
+    if (hasScatterSeries) return plotData;
+    const activeDataKeys: string[] = [];
+    for (let i = 0; i < series.length; i++) {
+      const name = series[i].name;
+      if (!visibleSeries || visibleSeries.has(name)) {
+        activeDataKeys.push(yAxisScale === 'log' ? `__${name}` : name);
+      }
+    }
+    const zoomRange =
+      currentDomain && typeof currentDomain.x1 === 'number' && typeof currentDomain.x2 === 'number'
+        ? ([currentDomain.x1, currentDomain.x2] as const)
+        : undefined;
+    return decimateChartData(plotData, displayXKey, activeDataKeys, DEFAULT_MAX_CHART_POINTS, zoomRange);
+  }, [currentDomain, displayXKey, hasScatterSeries, plotData, series, visibleSeries, yAxisScale]);
+
+  // Disable SVG path animations on large datasets to avoid Recharts render thrashing
+  const shouldAnimate = animationDuration > 0 && displayPlotData.length <= 500 && series.length <= 12;
+
+  const chartMargin = useMemo(
+    () => ({ ...margin, bottom: 25 }),
+    [margin],
+  );
+
+  const xTickFormatter = useCallback(
+    (v: unknown) => formatValue(xAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v)),
+    [xAxisScale],
+  );
+
+  const yTickFormatter = useCallback(
+    (v: unknown) => formatValue(yAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v)),
+    [yAxisScale],
+  );
+
   // Manual legend payload to keep it outside the SVG coordinate space (avoids squishing)
   const legendPayload = useMemo(() => series.map(s => ({
     value: s.name,
@@ -299,44 +352,44 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
       style={{ height: height || '100%' }}
     >
       {/* Main Chart Area */}
-      <div className="flex-1 min-h-[160px] relative">
+      <div className="flex-1 min-h-[160px] relative text-slate-700 dark:text-slate-200">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={160}>
-          <ComposedChart 
-            data={plotData} 
-            margin={{ ...margin, bottom: 25 }} // Axis labels need some space but not legend anymore
+          <ComposedChart
+            data={displayPlotData}
+            margin={chartMargin} // Axis labels need some space but not legend anymore
             syncId={syncId}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
             onDoubleClick={handleDoubleClick}
           >
-            {showGrid && <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#cbd5e1" strokeOpacity={0.45} />}
+            {showGrid && <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="currentColor" strokeOpacity={0.2} />}
             <XAxis
               dataKey={displayXKey}
               type="number"
               ticks={xTicks}
               interval="preserveStartEnd"
-              tickFormatter={(v) => formatValue(xAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v))}
-              axisLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
-              tickLine={{ stroke: '#94a3b8' }}
-              tick={{ fill: '#334155', fontSize: 12, fontWeight: 500 }}
+              tickFormatter={xTickFormatter}
+              axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45, strokeWidth: 1 }}
+              tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
+              tick={{ fill: 'currentColor', fontSize: 12, fontWeight: 500 }}
               domain={effectiveXAxisDomain ?? ['auto', 'auto']}
               allowDataOverflow={true}
               label={{
                 value: xAxisLabel,
                 position: 'insideBottom',
                 offset: -12,
-                fill: '#0f172a',
+                fill: 'currentColor',
                 fontSize: 13,
                 fontWeight: 700
               }}
             />
             <YAxis
               scale="linear"
-              tickFormatter={(v) => formatValue(yAxisScale === 'log' ? Math.pow(10, Number(v)) : Number(v))}
-              axisLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
-              tickLine={{ stroke: '#94a3b8' }}
-              tick={{ fill: '#334155', fontSize: 12, fontWeight: 500 }}
+              tickFormatter={yTickFormatter}
+              axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45, strokeWidth: 1 }}
+              tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
+              tick={{ fill: 'currentColor', fontSize: 12, fontWeight: 500 }}
               ticks={yTicks}
               domain={effectiveYAxisDomain ?? ['auto', 'auto']}
               allowDataOverflow={true}
@@ -345,7 +398,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
                 angle: -90,
                 position: 'insideLeft',
                 offset: -10,
-                fill: '#0f172a',
+                fill: 'currentColor',
                 fontSize: 13,
                 fontWeight: 700,
                 style: { textAnchor: 'middle' }
@@ -368,6 +421,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
                     fill={s.color}
                     hide={!isVisible}
                     animationDuration={animationDuration}
+                    isAnimationActive={shouldAnimate}
                   />
                 );
               }
@@ -383,7 +437,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
                   dot={s.dot ?? false}
                   animationDuration={animationDuration}
                   hide={!isVisible}
-                  isAnimationActive={true}
+                  isAnimationActive={shouldAnimate}
                 />
               );
             })}
@@ -410,31 +464,34 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
       </div>
 
       {allowScale && (
-        <div className="flex items-center gap-2 px-4 pb-2 shrink-0 opacity-80 hover:opacity-100 transition-opacity">
-          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mr-2">Scale</span>
+        <div className="flex items-center gap-2 px-4 pb-2 shrink-0">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-widest mr-2">Scale</span>
           <button
+            type="button"
             onClick={() => { setXAxisScale(s => s === 'linear' ? 'log' : 'linear'); setZoomHistory([]); }}
             aria-pressed={xAxisScale === 'log'}
-            aria-label={`Switch X-axis. Currently ${xAxisScale} scale`}
-            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${xAxisScale === 'log' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
+            aria-label={`X: ${xAxisScale.toUpperCase()} — toggle X-axis scale`}
+            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${xAxisScale === 'log' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'}`}
           >
             X: {xAxisScale.toUpperCase()}
           </button>
           <button
+            type="button"
             onClick={() => { setYAxisScale(s => s === 'linear' ? 'log' : 'linear'); setZoomHistory([]); }}
             aria-pressed={yAxisScale === 'log'}
-            aria-label={`Switch Y-axis. Currently ${yAxisScale} scale`}
-            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${yAxisScale === 'log' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
+            aria-label={`Y: ${yAxisScale.toUpperCase()} — toggle Y-axis scale`}
+            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${yAxisScale === 'log' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'}`}
           >
             Y: {yAxisScale.toUpperCase()}
           </button>
-          <div className="ml-auto text-[10px] text-slate-400 font-medium italic">
+          <div className="ml-auto text-[10px] text-slate-600 dark:text-slate-300 font-medium italic">
             Click and drag across the plot to zoom • Double-click to reset
           </div>
           {zoomHistory.length > 0 && (
             <button
+              type="button"
               onClick={() => setZoomHistory([])}
-              className="ml-2 px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="ml-2 px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
             >
               Reset View
             </button>
@@ -469,7 +526,7 @@ const CustomTooltip = React.memo(({ active, payload, label, xAxisLabel, xAxisSca
     
     return (
       <div className="bg-white/95 dark:bg-slate-900/95 p-3 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl backdrop-blur-sm min-w-[160px]">
-        <div className="text-[10px] font-bold text-slate-400 dark:text-slate-300 uppercase tracking-wider mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">
           {xAxisLabel}: {formatValue(displayLabel)}
         </div>
         <div className="space-y-1.5">

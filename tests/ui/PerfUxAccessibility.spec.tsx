@@ -29,6 +29,8 @@ import { TemporalAnalysisTab } from '../../components/tabs/TemporalAnalysisTab';
 import { SobolSensitivityTab } from '../../components/tabs/SobolSensitivityTab';
 import { ABCSMCTab } from '../../components/tabs/ABCSMCTab';
 import { PKPDTab } from '../../components/tabs/PKPDTab';
+import { TimeSeriesChart } from '../../components/charts/TimeSeriesChart';
+import { EditorTabBar } from '../../components/workspace/EditorTabBar';
 import type { BNGLModel } from '../../types';
 
 vi.mock('../../components/ContactMapViewer', () => ({
@@ -688,5 +690,105 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     const source = readFileSync(resolve(process.cwd(), 'components/tabs/NetworkAnalysisTab.tsx'), 'utf8');
     expect(source).toContain('role="group" aria-label="Graph legend"');
     expect(source).not.toContain('role="list" aria-label="Graph legend"');
+  });
+
+  it('aligns TimeSeriesChart scale toggle labels with visible text, uses AA contrast, and uses theme-aware SVG fills', () => {
+    const { container } = render(
+      <TimeSeriesChart
+        data={[{ time: 0, A: 1 }, { time: 1, A: 2 }]}
+        series={[{ name: 'A', color: '#2563eb' }]}
+      />,
+    );
+    const xBtn = within(container).getByRole('button', { name: /X: LINEAR/i });
+    const yBtn = within(container).getByRole('button', { name: /Y: LINEAR/i });
+    expect((xBtn.getAttribute('aria-label') || '').toLowerCase()).toContain((xBtn.textContent || '').trim().toLowerCase());
+    expect((yBtn.getAttribute('aria-label') || '').toLowerCase()).toContain((yBtn.textContent || '').trim().toLowerCase());
+    expect(xBtn.className).toContain('text-slate-700');
+    expect(yBtn.className).toContain('text-slate-700');
+
+    const scaleText = within(container).getByText('Scale');
+    expect(scaleText.className).toContain('text-slate-600');
+    expect(scaleText.className).not.toContain('text-slate-400');
+    expect(scaleText.parentElement?.className).not.toContain('opacity-80');
+
+    const source = readFileSync(resolve(process.cwd(), 'components/charts/TimeSeriesChart.tsx'), 'utf8');
+    expect(source).not.toContain("fill: '#0f172a'");
+    expect(source).not.toContain("fill: '#334155'");
+    expect(source).toContain("fill: 'currentColor'");
+  });
+
+  it('uses theme-aware currentColor SVG fills in SteadyStateTab', () => {
+    const source = readFileSync(resolve(process.cwd(), 'components/tabs/SteadyStateTab.tsx'), 'utf8');
+    expect(source).not.toContain("fill: '#334155'");
+    expect(source).toContain("fill: 'currentColor'");
+  });
+
+  it('maintains valid heading hierarchy without skipped h4 headings in TrajectoryExplorerTab', () => {
+    const source = readFileSync(resolve(process.cwd(), 'components/tabs/TrajectoryExplorerTab.tsx'), 'utf8');
+    expect(source).not.toMatch(/<h4\b/);
+    expect(source).toContain('<h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">UMAP inputs</h3>');
+  });
+
+  it('supports WAI-ARIA arrow, Home, and End keyboard navigation on DesignerPanel mode tabs', async () => {
+    const { container } = render(
+      <DesignerPanel
+        text="A binds B at rate 0.1"
+        onTextChange={vi.fn()}
+        onCodeChange={vi.fn()}
+        onParse={vi.fn(async () => null)}
+        onSimulate={vi.fn()}
+      />,
+    );
+    const tablist = await within(container).findByRole('tablist', { name: 'Designer input mode' });
+    const grammarTab = within(tablist).getByRole('tab', { name: 'Local Grammar' });
+    const nlpTab = within(tablist).getByRole('tab', { name: 'INDRA NLP' });
+    const dbTab = within(tablist).getByRole('tab', { name: 'INDRA Database' });
+
+    expect(grammarTab.getAttribute('tabindex')).toBe('0');
+    expect(nlpTab.getAttribute('tabindex')).toBe('-1');
+    expect(dbTab.getAttribute('tabindex')).toBe('-1');
+
+    grammarTab.focus();
+    fireEvent.keyDown(grammarTab, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(nlpTab);
+    expect(nlpTab.getAttribute('aria-selected')).toBe('true');
+    expect(nlpTab.getAttribute('tabindex')).toBe('0');
+
+    fireEvent.keyDown(nlpTab, { key: 'End' });
+    expect(document.activeElement).toBe(dbTab);
+    expect(dbTab.getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.keyDown(dbTab, { key: 'Home' });
+    expect(document.activeElement).toBe(grammarTab);
+    expect(grammarTab.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('renders keyboard-accessible non-nested model tab buttons in EditorTabBar', () => {
+    const onSelectTab = vi.fn();
+    const { container } = render(
+      <EditorTabBar
+        tabs={[
+          { id: 't1', title: 'alpha.bngl', path: '/alpha.bngl', content: '', saveState: 'saved', isScratch: false, readOnly: false },
+          { id: 't2', title: 'beta.bngl', path: '/beta.bngl', content: '', saveState: 'dirty', isScratch: false, readOnly: false },
+        ]}
+        activeTabId="t1"
+        hasWritableWorkspace={true}
+        onSelectTab={onSelectTab}
+        onCloseTab={vi.fn()}
+        onSaveNow={vi.fn()}
+        onSaveScratchToProject={vi.fn()}
+        onUnlockReadOnly={vi.fn()}
+      />,
+    );
+    const nav = within(container).getByRole('navigation', { name: 'Open model tabs' });
+    const alphaBtn = within(nav).getByRole('button', { name: 'alpha.bngl' });
+    const betaBtn = within(nav).getByRole('button', { name: 'beta.bngl' });
+    expect(alphaBtn.getAttribute('aria-current')).toBe('page');
+    expect(alphaBtn.querySelector('button')).toBeNull();
+
+    alphaBtn.focus();
+    fireEvent.keyDown(alphaBtn, { key: 'ArrowRight' });
+    expect(onSelectTab).toHaveBeenCalledWith('t2');
+    expect(document.activeElement).toBe(betaBtn);
   });
 });

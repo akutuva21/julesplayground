@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import React from 'react';
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_MAX_CHART_POINTS,
   decimateChartData,
@@ -7,6 +9,35 @@ import {
 } from '../../src/utils/chartDecimation';
 import { compileChartMathExpression } from '../../src/utils/chartMathCompiler';
 import { evaluateExpression } from '../../components/ExpressionInputPanel';
+
+const composedChartPropsSpy = vi.fn();
+const linePropsSpy = vi.fn();
+
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+  ComposedChart: ({ data, children }: { data: unknown[]; children?: React.ReactNode }) => {
+    composedChartPropsSpy(data);
+    return <svg data-testid="mock-composed-chart" data-points={data.length}>{children}</svg>;
+  },
+  Line: (props: { name: string; isAnimationActive?: boolean }) => {
+    linePropsSpy(props);
+    return null;
+  },
+  Scatter: () => null,
+  XAxis: () => null,
+  YAxis: () => null,
+  CartesianGrid: () => null,
+  Tooltip: () => null,
+  ReferenceArea: () => null,
+}));
+
+import { TimeSeriesChart } from '../../components/charts/TimeSeriesChart';
+
+afterEach(() => {
+  cleanup();
+  composedChartPropsSpy.mockClear();
+  linePropsSpy.mockClear();
+});
 
 describe('chartDecimation and compiled chart expressions', () => {
   it('returns the original array reference untouched when rows <= maxPoints', () => {
@@ -82,5 +113,50 @@ describe('chartDecimation and compiled chart expressions', () => {
 
     // Uncompilable expression returns null cleanly so caller falls back safely
     expect(compileChartMathExpression('ObsA + ???', varNames)).toBeNull();
+  });
+
+  it('decimates dense line-only trajectories and disables SVG animation in TimeSeriesChart', () => {
+    const data = Array.from({ length: 5000 }, (_, i) => ({
+      time: i * 0.01,
+      A: 50 + 20 * Math.sin(i * 0.05),
+      B: 25 + 10 * Math.cos(i * 0.03),
+    }));
+    render(
+      <TimeSeriesChart
+        data={data}
+        series={[
+          { name: 'A', color: '#2563eb' },
+          { name: 'B', color: '#dc2626' },
+        ]}
+        visibleSeries={new Set(['A', 'B'])}
+      />,
+    );
+    const plotted = composedChartPropsSpy.mock.calls[0]?.[0] as Array<Record<string, number>>;
+    expect(plotted.length).toBeLessThanOrEqual(DEFAULT_MAX_CHART_POINTS);
+    expect(plotted[0]).toBe(data[0]);
+    expect(plotted[plotted.length - 1]).toBe(data[data.length - 1]);
+    expect(linePropsSpy).toHaveBeenCalled();
+    for (const [props] of linePropsSpy.mock.calls) {
+      expect(props.isAnimationActive).toBe(false);
+    }
+  });
+
+  it('preserves full data points in TimeSeriesChart when scatter observations are present', () => {
+    const data = Array.from({ length: 1500 }, (_, i) => ({
+      time: i,
+      Fit: i * 0.5,
+      Exp: i % 100 === 0 ? i * 0.52 : undefined,
+    }));
+    render(
+      <TimeSeriesChart
+        data={data}
+        series={[
+          { name: 'Fit', color: '#2563eb', type: 'line' },
+          { name: 'Exp', color: '#dc2626', type: 'scatter' },
+        ]}
+      />,
+    );
+    const plotted = composedChartPropsSpy.mock.calls[0]?.[0] as unknown[];
+    expect(plotted.length).toBe(1500);
   });
 });

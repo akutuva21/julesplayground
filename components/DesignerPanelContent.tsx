@@ -43,6 +43,12 @@ export interface DesignerPanelProps {
 type DesignerTab = 'grammar' | 'indra-nlp' | 'indra-db';
 type AssemblyPolicy = 'one_step' | 'two_step' | 'interactions_only';
 
+const DESIGNER_TABS: ReadonlyArray<readonly [DesignerTab, string]> = [
+  ['grammar', 'Local Grammar'],
+  ['indra-nlp', 'INDRA NLP'],
+  ['indra-db', 'INDRA Database'],
+];
+
 const DEFAULT_TEXT = `# Welcome to Bio-Designer
 # Write biology in natural language!
 
@@ -450,20 +456,41 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-2" role="tablist">
-          {([
-            ['grammar', 'Local Grammar'],
-            ['indra-nlp', 'INDRA NLP'],
-            ['indra-db', 'INDRA Database'],
-          ] as Array<[DesignerTab, string]>).map(([tab, label]) => (
+        <div
+          className="mt-4 flex flex-wrap gap-2"
+          role="tablist"
+          aria-label="Designer input mode"
+          onKeyDown={(event) => {
+            const currentIndex = DESIGNER_TABS.findIndex(([tab]) => tab === activeTab);
+            let nextIndex: number | null = null;
+            if (event.key === 'ArrowRight') {
+              nextIndex = (currentIndex + 1) % DESIGNER_TABS.length;
+            } else if (event.key === 'ArrowLeft') {
+              nextIndex = (currentIndex - 1 + DESIGNER_TABS.length) % DESIGNER_TABS.length;
+            } else if (event.key === 'Home') {
+              nextIndex = 0;
+            } else if (event.key === 'End') {
+              nextIndex = DESIGNER_TABS.length - 1;
+            }
+            if (nextIndex === null) return;
+            event.preventDefault();
+            const [nextTab] = DESIGNER_TABS[nextIndex];
+            setActiveTab(nextTab);
+            const nextBtn = event.currentTarget.querySelector<HTMLButtonElement>(`#designer-tab-${nextTab}`);
+            nextBtn?.focus();
+          }}
+        >
+          {DESIGNER_TABS.map(([tab, label]) => (
             <button
               key={tab}
+              id={`designer-tab-${tab}`}
               type="button"
               onClick={() => setActiveTab(tab)}
               aria-selected={activeTab === tab}
+              tabIndex={activeTab === tab ? 0 : -1}
               role="tab"
               aria-controls={tab === 'grammar' ? 'designer-tabpanel-grammar' : 'designer-tabpanel-indra'}
-              className={`rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors ${
+              className={`rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
                 activeTab === tab
                   ? 'border-primary bg-primary text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
@@ -504,7 +531,12 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
         {activeTab === 'grammar' ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-4 pb-4" id="designer-tabpanel-grammar">
+          <div
+            className="flex min-h-0 flex-1 flex-col gap-4 pb-4"
+            id="designer-tabpanel-grammar"
+            role="tabpanel"
+            aria-labelledby="designer-tab-grammar"
+          >
             {!grammarSyncState.canSync && grammarSyncState.reason && (
               <div
                 role={displayText.trim() ? 'alert' : 'status'}
@@ -593,7 +625,12 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-4 pb-4" id="designer-tabpanel-indra">
+          <div
+            className="flex min-h-0 flex-1 flex-col gap-4 pb-4"
+            id="designer-tabpanel-indra"
+            role="tabpanel"
+            aria-labelledby={`designer-tab-${activeTab}`}
+          >
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
               <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
                 {activeTab === 'indra-nlp' ? (

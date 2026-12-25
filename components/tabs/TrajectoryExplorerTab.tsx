@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { UMAP } from 'umap-js';
 import {
     ScatterChart,
     Scatter,
@@ -87,6 +86,26 @@ interface RunData {
 type EmbeddingSelectionMode = 'custom' | 'chart';
 
 const UMAP_RANDOM_SEED = 0x4d595df4;
+
+type UMAPConstructor = typeof import('umap-js').UMAP;
+let cachedUMAPConstructor: UMAPConstructor | null = null;
+let umapLoadPromise: Promise<UMAPConstructor> | null = null;
+
+const loadUMAPConstructor = (): Promise<UMAPConstructor> => {
+    if (cachedUMAPConstructor) return Promise.resolve(cachedUMAPConstructor);
+    if (!umapLoadPromise) {
+        umapLoadPromise = import('umap-js')
+            .then((mod) => {
+                cachedUMAPConstructor = mod.UMAP;
+                return mod.UMAP;
+            })
+            .catch((err) => {
+                umapLoadPromise = null;
+                throw err;
+            });
+    }
+    return umapLoadPromise;
+};
 
 const createSeededRandom = (seed: number): (() => number) => {
     let state = seed >>> 0;
@@ -238,6 +257,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
     const [error, setError] = useState<string | null>(null);
     const [ensembleModelSource, setEnsembleModelSource] = useState<string | null>(null);
     const [ensembleExportSettings, setEnsembleExportSettings] = useState<Record<string, unknown> | null>(null);
+    const [umapConstructor, setUmapConstructor] = useState<UMAPConstructor | null>(() => cachedUMAPConstructor);
+    const [umapLoadError, setUmapLoadError] = useState<string | null>(null);
 
     const abortControllerRef = useRef<AbortController | null>(null);
     const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
@@ -317,7 +338,14 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 ...(method === 'psa' ? { poplevel: poplevel.trim() ? Number(poplevel.trim()) : 100 } : {}),
             };
 
-            // Run parallel ensemble using worker pool with original BNGL source + AbortSignal
+            // Run parallel ensemble using worker pool with original BNGL source + AbortSignal.
+            // Preload umap-js concurrently when run count qualifies for embedding (> 3 runs)
+            // so TrajectoryExplorerTab avoids downloading umap-js/ml-matrix until needed.
+            const umapReadyPromise: Promise<UMAPConstructor | { error: string } | null> = ensembleSize > 3
+                ? loadUMAPConstructor().catch((err: unknown) => ({
+                    error: err instanceof Error ? err.message : String(err),
+                }))
+                : Promise.resolve(null);
             const sourceAwareModel = bnglText
                 ? { ...model, bnglSource: bnglText }
                 : model;
@@ -336,6 +364,23 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
             const runCount = isSharedEnsembleResultsHandle(ensembleResults)
                 ? ensembleResults.runCount
                 : ensembleResults.length;
+
+            if (runCount > 3) {
+                const umapLoaded = await umapReadyPromise;
+                if (controller.signal.aborted) {
+                    return;
+                }
+                if (typeof umapLoaded === 'function') {
+                    setUmapConstructor(() => umapLoaded);
+                    setUmapLoadError(null);
+                } else if (umapLoaded && 'error' in umapLoaded) {
+                    setUmapLoadError(umapLoaded.error);
+                } else {
+                    setUmapLoadError(null);
+                }
+            } else {
+                setUmapLoadError(null);
+            }
 
             const results: RunData[] = Array.from({ length: runCount }, (_, i) => ({
                 id: i + 1,
@@ -442,6 +487,10 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
             : 0;
 
         if (runCount <= 3) return { coordinates: [] as Array<[number, number] | undefined>, error: null };
+        if (umapLoadError) return { coordinates: [] as Array<[number, number] | undefined>, error: umapLoadError };
+
+        const UMAP = umapConstructor ?? cachedUMAPConstructor;
+        if (!UMAP) return { coordinates: [] as Array<[number, number] | undefined>, error: null };
 
         const featureResult = buildTrajectoryFeatureMatrix(trajectoryRuns, {
             observableNames: embeddingObservableNames,
@@ -477,6 +526,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
         embeddingWeights,
         ensembleResults,
         trajectoryRuns,
+        umapConstructor,
+        umapLoadError,
     ]);
 
     const toggleObservable = (name: string) => {
@@ -774,8 +825,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 <Card className="p-4 bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-800">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
-                            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">UMAP inputs</h4>
-                            <p className="mt-1 max-w-2xl text-xs text-slate-500 dark:text-slate-400">
+                            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">UMAP inputs</h3>
+                            <p className="mt-1 max-w-2xl text-xs text-slate-600 dark:text-slate-300">
                                 Choose which observables define similarity between runs. Time is used only to order each
                                 trajectory, never as a feature.
                             </p>
@@ -899,12 +950,12 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-0 pb-6">
                     {/* UMAP Plot */}
                     <Card className="p-6 flex flex-col min-h-[500px]">
-                        <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-6 flex items-center gap-2">
+                        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-6 flex items-center gap-2">
                             🛰️ Trajectory Clusters (UMAP)
-                            <span className="font-normal text-xs text-slate-500 dark:text-slate-400 ml-auto">
+                            <span className="font-normal text-xs text-slate-600 dark:text-slate-300 ml-auto">
                                 {embeddingObservableNames.length} input{embeddingObservableNames.length === 1 ? '' : 's'}
                             </span>
-                        </h4>
+                        </h3>
                         <div className="flex-1 min-h-0">
                             {embeddingReady ? <ResponsiveContainer width="100%" height="100%">
                                 <ScatterChart 
@@ -999,9 +1050,9 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                     {/* Line Chart */}
                     <Card className="p-6 flex flex-col min-h-[500px]">
                         <div className="mb-6 flex items-center justify-between">
-                            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                                 📈 {selectedRunIdx !== null ? `Trajectory Overview: Run #${runs[selectedRunIdx].id}` : 'Select a run'}
-                            </h4>
+                            </h3>
                             {selectedRunIdx !== null && (
                             <button
                                 onClick={() => setSelectedRunIdx(null)}
