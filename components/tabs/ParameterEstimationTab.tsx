@@ -16,13 +16,32 @@ import type { FitAlgorithm } from '../../services/optimization/paramFitter';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { formatValue } from '../../src/utils/formatValue';
-import { parsePEtab, parsePEtabCombined } from '../../services/bngl/petabImport';
 import { toggleSetMember } from '../../services/collections';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../../services/resultsExport';
 import { toCsvTable } from '../../src/utils/download';
 
 type PetabFileKey = 'parameters' | 'measurements' | 'conditions' | 'observables' | 'problem';
+
+type PetabImportModule = typeof import('../../services/bngl/petabImport');
+let cachedPetabImport: PetabImportModule | null = null;
+let petabImportPromise: Promise<PetabImportModule> | null = null;
+
+const loadPetabImport = (): Promise<PetabImportModule> => {
+  if (cachedPetabImport) return Promise.resolve(cachedPetabImport);
+  if (!petabImportPromise) {
+    petabImportPromise = import('../../services/bngl/petabImport')
+      .then((mod) => {
+        cachedPetabImport = mod;
+        return mod;
+      })
+      .catch((err) => {
+        petabImportPromise = null;
+        throw err;
+      });
+  }
+  return petabImportPromise;
+};
 
 interface ParameterEstimationTabProps {
   model: BNGLModel | null;
@@ -340,14 +359,33 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     ...(petabFiles.problem?.content ? [['problem.yaml', petabFiles.problem.content] as [string, string]] : []),
   ]), [petabFiles]);
 
+  const [petabImportMod, setPetabImportMod] = useState<PetabImportModule | null>(() => cachedPetabImport);
+
+  useEffect(() => {
+    if (importMode !== 'petab' || petabImportMod) return;
+    let cancelled = false;
+    void loadPetabImport()
+      .then((mod) => {
+        if (!cancelled) setPetabImportMod(mod);
+      })
+      .catch(() => {
+        // Handled when user triggers estimation
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [importMode, petabImportMod]);
+
   const petabPreview = useMemo(() => {
     if (importMode !== 'petab') return null;
     if (!hasRequiredPetabFiles && petabText.trim().length === 0) return null;
+    const mod = petabImportMod ?? cachedPetabImport;
+    if (!mod) return null;
 
     try {
       const parsed = hasRequiredPetabFiles
-        ? parsePEtab(buildPetabFileMap())
-        : parsePEtabCombined(petabText);
+        ? mod.parsePEtab(buildPetabFileMap())
+        : mod.parsePEtabCombined(petabText);
       const observableCount = Object.keys(parsed.measurements[0]?.values ?? {}).length;
       return {
         timePoints: parsed.measurements.length,
@@ -361,7 +399,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         error: err instanceof Error ? err.message : String(err),
       };
     }
-  }, [importMode, hasRequiredPetabFiles, petabText, buildPetabFileMap]);
+  }, [importMode, hasRequiredPetabFiles, petabText, buildPetabFileMap, petabImportMod]);
 
   const activePriorDrafts = useMemo<ParameterPriorDraft[]>(
     () =>
@@ -554,6 +592,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
 
       if (importMode === 'petab') {
         try {
+          const { parsePEtab, parsePEtabCombined } = petabImportMod ?? (await loadPetabImport());
           const petab = hasRequiredPetabFiles
             ? parsePEtab(buildPetabFileMap())
             : parsePEtabCombined(petabText);
