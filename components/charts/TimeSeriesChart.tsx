@@ -352,10 +352,10 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
       style={{ height: height || '100%' }}
     >
       {/* Main Chart Area */}
-      <div className="flex-1 min-h-[160px] relative">
+      <div className="flex-1 min-h-[160px] relative text-slate-700 dark:text-slate-200">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={160}>
-          <ComposedChart 
-            data={displayPlotData} 
+          <ComposedChart
+            data={displayPlotData}
             margin={chartMargin} // Axis labels need some space but not legend anymore
             syncId={syncId}
             onMouseDown={handleMouseDown}
@@ -363,23 +363,23 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
             onMouseUp={handleMouseUp}
             onDoubleClick={handleDoubleClick}
           >
-            {showGrid && <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#cbd5e1" strokeOpacity={0.45} />}
+            {showGrid && <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="currentColor" strokeOpacity={0.2} />}
             <XAxis
               dataKey={displayXKey}
               type="number"
               ticks={xTicks}
               interval="preserveStartEnd"
               tickFormatter={xTickFormatter}
-              axisLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
-              tickLine={{ stroke: '#94a3b8' }}
-              tick={{ fill: '#334155', fontSize: 12, fontWeight: 500 }}
+              axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45, strokeWidth: 1 }}
+              tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
+              tick={{ fill: 'currentColor', fontSize: 12, fontWeight: 500 }}
               domain={effectiveXAxisDomain ?? ['auto', 'auto']}
               allowDataOverflow={true}
               label={{
                 value: xAxisLabel,
                 position: 'insideBottom',
                 offset: -12,
-                fill: '#0f172a',
+                fill: 'currentColor',
                 fontSize: 13,
                 fontWeight: 700
               }}
@@ -387,9 +387,9 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
             <YAxis
               scale="linear"
               tickFormatter={yTickFormatter}
-              axisLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
-              tickLine={{ stroke: '#94a3b8' }}
-              tick={{ fill: '#334155', fontSize: 12, fontWeight: 500 }}
+              axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45, strokeWidth: 1 }}
+              tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
+              tick={{ fill: 'currentColor', fontSize: 12, fontWeight: 500 }}
               ticks={yTicks}
               domain={effectiveYAxisDomain ?? ['auto', 'auto']}
               allowDataOverflow={true}
@@ -398,7 +398,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
                 angle: -90,
                 position: 'insideLeft',
                 offset: -10,
-                fill: '#0f172a',
+                fill: 'currentColor',
                 fontSize: 13,
                 fontWeight: 700,
                 style: { textAnchor: 'middle' }
@@ -464,31 +464,34 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
       </div>
 
       {allowScale && (
-        <div className="flex items-center gap-2 px-4 pb-2 shrink-0 opacity-80 hover:opacity-100 transition-opacity">
-          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mr-2">Scale</span>
+        <div className="flex items-center gap-2 px-4 pb-2 shrink-0">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-widest mr-2">Scale</span>
           <button
+            type="button"
             onClick={() => { setXAxisScale(s => s === 'linear' ? 'log' : 'linear'); setZoomHistory([]); }}
             aria-pressed={xAxisScale === 'log'}
-            aria-label={`Switch X-axis. Currently ${xAxisScale} scale`}
-            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${xAxisScale === 'log' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
+            aria-label={`X: ${xAxisScale.toUpperCase()} — toggle X-axis scale`}
+            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${xAxisScale === 'log' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'}`}
           >
             X: {xAxisScale.toUpperCase()}
           </button>
           <button
+            type="button"
             onClick={() => { setYAxisScale(s => s === 'linear' ? 'log' : 'linear'); setZoomHistory([]); }}
             aria-pressed={yAxisScale === 'log'}
-            aria-label={`Switch Y-axis. Currently ${yAxisScale} scale`}
-            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${yAxisScale === 'log' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
+            aria-label={`Y: ${yAxisScale.toUpperCase()} — toggle Y-axis scale`}
+            className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${yAxisScale === 'log' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'}`}
           >
             Y: {yAxisScale.toUpperCase()}
           </button>
-          <div className="ml-auto text-[10px] text-slate-400 font-medium italic">
+          <div className="ml-auto text-[10px] text-slate-600 dark:text-slate-300 font-medium italic">
             Click and drag across the plot to zoom • Double-click to reset
           </div>
           {zoomHistory.length > 0 && (
             <button
+              type="button"
               onClick={() => setZoomHistory([])}
-              className="ml-2 px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="ml-2 px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
             >
               Reset View
             </button>
@@ -523,7 +526,7 @@ const CustomTooltip = React.memo(({ active, payload, label, xAxisLabel, xAxisSca
     
     return (
       <div className="bg-white/95 dark:bg-slate-900/95 p-3 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl backdrop-blur-sm min-w-[160px]">
-        <div className="text-[10px] font-bold text-slate-400 dark:text-slate-300 uppercase tracking-wider mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">
           {xAxisLabel}: {formatValue(displayLabel)}
         </div>
         <div className="space-y-1.5">

@@ -821,8 +821,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 <Card className="p-4 bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-800">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
-                            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">UMAP inputs</h4>
-                            <p className="mt-1 max-w-2xl text-xs text-slate-500 dark:text-slate-400">
+                            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">UMAP inputs</h3>
+                            <p className="mt-1 max-w-2xl text-xs text-slate-600 dark:text-slate-300">
                                 Choose which observables define similarity between runs. Time is used only to order each
                                 trajectory, never as a feature.
                             </p>
@@ -946,12 +946,12 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                 <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-0 pb-6">
                     {/* UMAP Plot */}
                     <Card className="p-6 flex flex-col min-h-[500px]">
-                        <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-6 flex items-center gap-2">
+                        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-6 flex items-center gap-2">
                             🛰️ Trajectory Clusters (UMAP)
-                            <span className="font-normal text-xs text-slate-500 dark:text-slate-400 ml-auto">
+                            <span className="font-normal text-xs text-slate-600 dark:text-slate-300 ml-auto">
                                 {embeddingObservableNames.length} input{embeddingObservableNames.length === 1 ? '' : 's'}
                             </span>
-                        </h4>
+                        </h3>
                         <div className="flex-1 min-h-0">
                             {embeddingReady ? <ResponsiveContainer width="100%" height="100%">
                                 <ScatterChart 
@@ -1046,9 +1046,9 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                     {/* Line Chart */}
                     <Card className="p-6 flex flex-col min-h-[500px]">
                         <div className="mb-6 flex items-center justify-between">
-                            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                                 📈 {selectedRunIdx !== null ? `Trajectory Overview: Run #${runs[selectedRunIdx].id}` : 'Select a run'}
-                            </h4>
+                            </h3>
                             {selectedRunIdx !== null && (
                             <button
                                 onClick={() => setSelectedRunIdx(null)}
