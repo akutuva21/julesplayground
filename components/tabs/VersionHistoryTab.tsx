@@ -4,7 +4,7 @@ import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { InfoIcon } from '../icons/InfoIcon';
-import type { ModelVersion, SemanticDiff, VersionDAG } from '../../services/historical';
+import type { BisectionResult, ModelVersion, SemanticDiff, VersionDAG } from '../../services/historical';
 import {
   bisectBehavior,
   computeSemanticDiff,
@@ -45,9 +45,10 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
   const [versionLabel, setVersionLabel] = useState<string>('');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [bisectionObservable, setBisectionObservable] = useState<string>('');
-  const [bisectionThreshold, setBisectionThreshold] = useState<number>(0);
-  const [bisectionResult, setBisectionResult] = useState<any>(null);
+  const [bisectionThresholdInput, setBisectionThresholdInput] = useState<string>('0');
+  const [bisectionResult, setBisectionResult] = useState<(BisectionResult & { threshold: number; observable: string }) | null>(null);
   const [isBisecting, setIsBisecting] = useState(false);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prevModelKey, setPrevModelKey] = useState<string>(modelKey);
   const bnglCodeRef = useRef<string>(bnglCode);
@@ -63,6 +64,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
     setSelectedVersionId(existing?.headId ?? null);
     setCompareVersionId(null);
     setBisectionResult(null);
+    setConfirmingClear(false);
     setSaveNotice(null);
   }
 
@@ -135,16 +137,18 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
 
   const handleClearHistory = useCallback(() => {
     if (!dag) return;
-    if (typeof window !== 'undefined' && !window.confirm('Clear saved version history for this model?')) {
-      return;
-    }
+    setConfirmingClear(true);
+  }, [dag]);
+
+  const handleConfirmClearHistory = useCallback(() => {
     clearModelVersionDAG(modelKey);
     setDag(null);
     setSelectedVersionId(null);
     setCompareVersionId(null);
     setBisectionResult(null);
+    setConfirmingClear(false);
     setSaveNotice('Version history cleared.');
-  }, [dag, modelKey]);
+  }, [modelKey]);
 
   // Get history newest-first
   const history = useMemo(() => {
@@ -181,9 +185,18 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
     setSaveNotice(`Loaded "${version.label || version.id.slice(0, 8)}" into editor.`);
   }, [onCodeChange]);
 
+  const bisectionThresholdError = useMemo(() => {
+    const trimmed = bisectionThresholdInput.trim();
+    if (!trimmed) return 'Enter a numeric threshold (e.g., 10).';
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return 'Threshold must be a finite number.';
+    return null;
+  }, [bisectionThresholdInput]);
+
   // Run behavioral bisection
   const handleBisect = useCallback(async () => {
-    if (!dag || !bisectionObservable) return;
+    if (!dag || !bisectionObservable || bisectionThresholdError) return;
+    const threshold = Number(bisectionThresholdInput.trim());
     setIsBisecting(true);
     setBisectionResult(null);
     setError(null);
@@ -195,7 +208,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
         observableName: bisectionObservable,
         timePoint: tEnd,
         predicate: 'above' as const,
-        threshold: bisectionThreshold,
+        threshold,
       };
       const simulatorFn = async (code: string) => {
         const parsedModel = await bnglService.parse(code, { description: 'Version bisection parse' });
@@ -206,13 +219,13 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
         );
       };
       const result = await bisectBehavior(dag, property, simulatorFn);
-      setBisectionResult(result);
-    } catch (err: any) {
-      setError(err.message || 'Bisection failed');
+      setBisectionResult({ ...result, threshold, observable: bisectionObservable });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Bisection failed');
     } finally {
       setIsBisecting(false);
     }
-  }, [dag, bisectionObservable, bisectionThreshold, model]);
+  }, [dag, bisectionObservable, bisectionThresholdError, bisectionThresholdInput, model]);
 
   const formatTime = (ts: number) => {
     const d = new Date(ts);
@@ -249,15 +262,39 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
             aria-label="Snapshot label"
             className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
           />
-          <Button onClick={saveVersion} disabled={!hasUnsavedChanges && !versionLabel.trim()}>
+          <Button
+            onClick={saveVersion}
+            disabled={!hasUnsavedChanges && !versionLabel.trim()}
+            title={
+              !hasUnsavedChanges && !versionLabel.trim()
+                ? 'No unsaved edits since HEAD — edit the model or enter a custom snapshot label to save a checkpoint.'
+                : 'Save current model as a version snapshot'
+            }
+          >
             {dag ? 'Save Version' : 'Start Tracking'}
           </Button>
-          {history.length > 0 && (
+          {history.length > 0 && !confirmingClear && (
             <Button variant="secondary" onClick={handleClearHistory}>
               Clear
             </Button>
           )}
         </div>
+        {confirmingClear && (
+          <div
+            role="alert"
+            className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200"
+          >
+            <span>Clear all saved version history for this model?</span>
+            <div className="flex items-center gap-2">
+              <Button variant="danger" onClick={handleConfirmClearHistory} className="px-2.5 py-1 text-xs">
+                Confirm Clear
+              </Button>
+              <Button variant="secondary" onClick={() => setConfirmingClear(false)} className="px-2.5 py-1 text-xs">
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-xs text-slate-500 dark:text-slate-400">
           <span>
             {history.length > 0
@@ -473,28 +510,51 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                   <input
                     id="vh-threshold"
                     type="number"
-                    value={bisectionThreshold}
-                    onChange={e => setBisectionThreshold(Number(e.target.value))}
-                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs"
+                    value={bisectionThresholdInput}
+                    onChange={e => setBisectionThresholdInput(e.target.value)}
+                    aria-invalid={Boolean(bisectionThresholdError) || undefined}
+                    className={`w-full px-2 py-1.5 rounded border bg-white dark:bg-slate-800 text-xs ${
+                      bisectionThresholdError ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+                    }`}
                     step="any"
                   />
                 </div>
                 <div className="flex items-end">
-                  <Button onClick={handleBisect}
-                    disabled={isBisecting || !bisectionObservable}>
+                  <Button
+                    onClick={handleBisect}
+                    disabled={isBisecting || !bisectionObservable || Boolean(bisectionThresholdError)}
+                    title={
+                      !bisectionObservable
+                        ? 'Select an observable first.'
+                        : bisectionThresholdError ?? undefined
+                    }
+                  >
                     {isBisecting && <LoadingSpinner className="w-3 h-3 mr-1" />}
                     {isBisecting ? 'Bisecting...' : 'Find Causing Edit'}
                   </Button>
                 </div>
               </div>
+              {bisectionThresholdError && (
+                <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">
+                  {bisectionThresholdError}
+                </p>
+              )}
               {bisectionResult && (
                 <div className="mt-3 p-2 bg-amber-50 dark:bg-amber-900/20 rounded text-xs">
-                  <p className="font-semibold text-amber-700 dark:text-amber-400">
-                    Behavioral change between: {bisectionResult.transitionFrom?.label || bisectionResult.transitionFrom?.id?.slice(0, 8)}
-                    {' → '}
-                    {bisectionResult.transitionTo?.label || bisectionResult.transitionTo?.id?.slice(0, 8)}
-                  </p>
-                  <p className="text-slate-500 mt-1">
+                  {bisectionResult.transitionFound ? (
+                    <p className="font-semibold text-amber-700 dark:text-amber-400">
+                      Behavioral change between: {bisectionResult.transitionFrom?.label || bisectionResult.transitionFrom?.id?.slice(0, 8)}
+                      {' → '}
+                      {bisectionResult.transitionTo?.label || bisectionResult.transitionTo?.id?.slice(0, 8)}
+                    </p>
+                  ) : (
+                    <p className="font-semibold text-slate-700 dark:text-slate-200">
+                      No behavioral transition detected: both the earliest and latest versions had{' '}
+                      {bisectionResult.observable}{' '}
+                      {bisectionResult.rootMatched ? 'above' : 'at or below'} {bisectionResult.threshold}.
+                    </p>
+                  )}
+                  <p className="text-slate-500 dark:text-slate-300 mt-1">
                     {bisectionResult.steps} simulations performed
                   </p>
                 </div>

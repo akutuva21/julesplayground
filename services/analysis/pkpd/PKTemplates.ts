@@ -11,6 +11,12 @@ export type PKModelType =
   | 'tmdd'
   | 'pbpk_minimal';
 
+export interface PKDosingScheduleEvent {
+  time: number;
+  amount: number;
+  duration?: number;
+}
+
 export interface PKModelConfig {
   type: PKModelType;
   drugName: string;
@@ -20,6 +26,8 @@ export interface PKModelConfig {
   includePD?: boolean;
   pdModel?: 'direct_emax' | 'indirect_response' | 'signal_transduction' | 'cell_kill';
   parameters?: Record<string, number>;
+  dosingEvents?: PKDosingScheduleEvent[];
+  tEnd?: number;
 }
 
 export interface PKParameterDescription {
@@ -687,6 +695,212 @@ function generatePDBlock(config: PKModelConfig): string {
   }
 }
 
+function formatNumberLiteral(value: number): string {
+  return Number.isInteger(value) ? String(value) : Number(value.toPrecision(8)).toString();
+}
+
+function getDosingTarget(config: PKModelConfig): {
+  centralSpecies: string;
+  centralVolume: string;
+  depotSpecies: string | null;
+} {
+  const drug = config.drugName;
+  switch (config.type) {
+    case 'one_compartment_iv':
+      return { centralSpecies: `@central:${drug}()`, centralVolume: 'V_central', depotSpecies: null };
+    case 'one_compartment_oral':
+      return { centralSpecies: `@central:${drug}()`, centralVolume: 'V_central', depotSpecies: `@gut:${drug}()` };
+    case 'two_compartment_iv':
+      return { centralSpecies: `@central:${drug}()`, centralVolume: 'V1', depotSpecies: null };
+    case 'two_compartment_oral':
+      return { centralSpecies: `@central:${drug}()`, centralVolume: 'V1', depotSpecies: `@gut:${drug}()` };
+    case 'three_compartment':
+      return { centralSpecies: `@central:${drug}()`, centralVolume: 'V1', depotSpecies: null };
+    case 'tmdd':
+      return { centralSpecies: `@central:${drug}(r)`, centralVolume: 'V_central', depotSpecies: null };
+    case 'pbpk_minimal':
+      return { centralSpecies: `@plasma:${drug}()`, centralVolume: 'V_plasma', depotSpecies: null };
+  }
+}
+
+function injectBeforeBlockEnd(code: string, blockEnd: string, snippet: string): string {
+  const idx = code.indexOf(blockEnd);
+  if (idx === -1) return code;
+  return `${code.slice(0, idx)}${snippet}\n${code.slice(idx)}`;
+}
+
+function applyRouteAndDosingSchedule(result: PKModelResult, config: PKModelConfig): PKModelResult {
+  const events = [...(config.dosingEvents ?? [])]
+    .filter((ev) => Number.isFinite(ev.time) && ev.time >= 0 && Number.isFinite(ev.amount) && ev.amount > 0)
+    .sort((a, b) => a.time - b.time);
+
+  const wantsInfusion = config.route === 'iv_infusion';
+  const wantsDepotOnDirectModel =
+    (config.route === 'oral' || config.route === 'subcutaneous' || config.route === 'intramuscular') &&
+    getDosingTarget(config).depotSpecies === null;
+
+  if (!wantsInfusion && !wantsDepotOnDirectModel && events.length === 0) {
+    return result;
+  }
+
+  let code = result.bnglCode;
+  const target = getDosingTarget(config);
+  const effectiveEvents: PKDosingScheduleEvent[] =
+    events.length > 0
+      ? events
+      : [{ time: 0, amount: config.parameters?.Dose ?? 100, duration: wantsInfusion ? 1 : undefined }];
+
+  const lastDoseTime = effectiveEvents[effectiveEvents.length - 1].time;
+  const defaultInterval = effectiveEvents.length > 1
+    ? Math.max(1, effectiveEvents[1].time - effectiveEvents[0].time)
+    : 24;
+  const finalTEnd =
+    typeof config.tEnd === 'number' && Number.isFinite(config.tEnd) && config.tEnd > lastDoseTime
+      ? config.tEnd
+      : effectiveEvents.length > 1
+        ? lastDoseTime + defaultInterval * 2
+        : Math.max(48, lastDoseTime + 48);
+
+  if (wantsInfusion) {
+    const tInfRaw = effectiveEvents[0]?.duration ?? 1;
+    const tInf = Number.isFinite(tInfRaw) && tInfRaw > 0 ? tInfRaw : 1;
+
+    // Zero out initial bolus/depot seed for the drug so dosing is controlled purely by k_inf
+    const speciesToZero = target.depotSpecies ?? target.centralSpecies;
+    const escapedSpecies = speciesToZero.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    code = code.replace(new RegExp(`(^\\s*${escapedSpecies}\\s+)([^\\n]+)`, 'm'), '$10');
+
+    code = injectBeforeBlockEnd(
+      code,
+      'end parameters',
+      [
+        `  T_inf ${formatNumberLiteral(tInf)}  # Infusion duration (hr)`,
+        `  k_inf_rate (Dose/${target.centralVolume})/T_inf  # Zero-order infusion rate`,
+        '  k_inf k_inf_rate  # Active infusion rate',
+      ].join('\n'),
+    );
+    code = injectBeforeBlockEnd(
+      code,
+      'end reaction rules',
+      `  0 -> ${target.centralSpecies} k_inf`,
+    );
+
+    const actions: string[] = ['begin actions', '  generate_network({overwrite=>1})'];
+    const totalPhases = effectiveEvents.length * 2;
+    const stepsPerPhase = Math.max(12, Math.min(80, Math.round(480 / totalPhases)));
+    let currentTime = 0;
+    let started = false;
+
+    for (let i = 0; i < effectiveEvents.length; i += 1) {
+      const ev = effectiveEvents[i];
+      const doseStart = ev.time;
+      const nextDoseTime = i + 1 < effectiveEvents.length ? effectiveEvents[i + 1].time : finalTEnd;
+      const evDuration = Math.min(
+        Number.isFinite(ev.duration) && (ev.duration as number) > 0 ? (ev.duration as number) : tInf,
+        Math.max(1e-3, nextDoseTime - doseStart - 1e-3),
+      );
+      const infusionEnd = doseStart + evDuration;
+
+      if (doseStart > currentTime + 1e-9) {
+        actions.push('  setParameter("k_inf",0)');
+        actions.push(
+          `  simulate({method=>"ode",t_end=>${formatNumberLiteral(doseStart)},n_steps=>${stepsPerPhase}${started ? ',continue=>1' : ''}})`,
+        );
+        started = true;
+      }
+
+      if (started) {
+        actions.push('  setParameter("k_inf","k_inf_rate")');
+      }
+      actions.push(
+        `  simulate({method=>"ode",t_end=>${formatNumberLiteral(infusionEnd)},n_steps=>${stepsPerPhase}${started ? ',continue=>1' : ''}})`,
+      );
+      started = true;
+      currentTime = infusionEnd;
+
+      if (nextDoseTime > currentTime + 1e-9) {
+        actions.push('  setParameter("k_inf",0)');
+        actions.push(
+          `  simulate({method=>"ode",t_end=>${formatNumberLiteral(nextDoseTime)},n_steps=>${stepsPerPhase},continue=>1})`,
+        );
+        currentTime = nextDoseTime;
+      }
+    }
+
+    actions.push('end actions');
+    code = `${code}\n\n${actions.join('\n')}`;
+    return { ...result, bnglCode: code };
+  }
+
+  let dosedSpecies = target.depotSpecies ?? target.centralSpecies;
+  let doseExpr = target.depotSpecies ? 'Dose*F' : `Dose/${target.centralVolume}`;
+
+  if (wantsDepotOnDirectModel) {
+    const depotCompartment = config.route === 'oral' ? 'gut' : 'depot';
+    const drugPattern = target.centralSpecies.split(':')[1];
+    dosedSpecies = `@${depotCompartment}:${drugPattern}`;
+    doseExpr = 'Dose*F';
+
+    code = injectBeforeBlockEnd(
+      code,
+      'end parameters',
+      [
+        '  ka 1.0  # Absorption rate constant (1/hr)',
+        '  F 1.0   # Bioavailability',
+      ].join('\n'),
+    );
+    code = injectBeforeBlockEnd(
+      code,
+      'end compartments',
+      `  ${depotCompartment} 3 1.0`,
+    );
+    const escapedCentral = target.centralSpecies.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    code = code.replace(new RegExp(`(^\\s*${escapedCentral}\\s+)([^\\n]+)`, 'm'), `$10\n  ${dosedSpecies} ${doseExpr}`);
+    code = injectBeforeBlockEnd(
+      code,
+      'end observables',
+      `  Molecules A_${depotCompartment} ${dosedSpecies}`,
+    );
+    code = injectBeforeBlockEnd(
+      code,
+      'end reaction rules',
+      `  ${dosedSpecies} -> ${target.centralSpecies} ka`,
+    );
+  }
+
+  const actions: string[] = ['begin actions', '  generate_network({overwrite=>1})'];
+  const stepsPerPhase = Math.max(20, Math.min(240, Math.round(480 / Math.max(1, effectiveEvents.length))));
+  let started = false;
+
+  if (effectiveEvents[0].time > 0) {
+    // Zero initial seed so first dose occurs at effectiveEvents[0].time
+    const escapedDosed = dosedSpecies.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    code = code.replace(new RegExp(`(^\\s*${escapedDosed}\\s+)([^\\n]+)`, 'm'), '$10');
+    actions.push(
+      `  simulate({method=>"ode",t_end=>${formatNumberLiteral(effectiveEvents[0].time)},n_steps=>${stepsPerPhase}})`,
+    );
+    actions.push(`  addConcentration("${dosedSpecies}","${doseExpr}")`);
+    started = true;
+  }
+
+  for (let i = 1; i < effectiveEvents.length; i += 1) {
+    const doseTime = effectiveEvents[i].time;
+    actions.push(
+      `  simulate({method=>"ode",t_end=>${formatNumberLiteral(doseTime)},n_steps=>${stepsPerPhase}${started ? ',continue=>1' : ''}})`,
+    );
+    actions.push(`  addConcentration("${dosedSpecies}","${doseExpr}")`);
+    started = true;
+  }
+
+  actions.push(
+    `  simulate({method=>"ode",t_end=>${formatNumberLiteral(finalTEnd)},n_steps=>${stepsPerPhase}${started ? ',continue=>1' : ''}})`,
+  );
+  actions.push('end actions');
+
+  code = `${code}\n\n${actions.join('\n')}`;
+  return { ...result, bnglCode: code };
+}
+
 // ---------------------------------------------------------------------------
 // Main public API
 // ---------------------------------------------------------------------------
@@ -731,5 +945,5 @@ export function generatePKModel(config: PKModelConfig): PKModelResult {
     }
   }
 
-  return result;
+  return applyRouteAndDosingSchedule(result, config);
 }

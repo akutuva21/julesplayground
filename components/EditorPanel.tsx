@@ -7,65 +7,13 @@ import { XIcon } from './icons/XIcon';
 import { SimulationControls } from './SimulationControls';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
+import { formatBNGL } from '../src/utils/formatBNGL';
 
 const ExampleGalleryModal = lazy(() => import('./ExampleGalleryModal').then((m) => ({ default: m.ExampleGalleryModal })));
 const BioModelsImportModal = lazy(() => import('./BioModelsImportModal').then((m) => ({ default: m.BioModelsImportModal })));
 const ParameterPanel = lazy(() => import('./ParameterPanel').then((m) => ({ default: m.ParameterPanel })));
 const EditorTabBar = lazy(() => import('./workspace/EditorTabBar').then((m) => ({ default: m.EditorTabBar })));
 const ConflictBanner = lazy(() => import('./workspace/ConflictBanner').then((m) => ({ default: m.ConflictBanner })));
-
-// Minimal BNGL tidy helper (inlined to avoid module resolution issues)
-function formatBNGLMini(code: string): string {
-  if (!code) return '';
-  const normalized = code.replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-  const out: string[] = [];
-  let blank = false;
-  let insideBlock = false;
-
-  // Block keywords that mark the start of indented sections
-  const blockStarts = ['begin', 'setOption'];
-  const blockEnds = ['end'];
-
-  for (const ln of lines) {
-    // Strip comments and trailing whitespace
-    const withoutComment = ln.replace(/#.*/g, '').trimEnd();
-    const trimmed = withoutComment.trim();
-
-    // Handle blank lines (collapse multiple blanks into one)
-    if (!trimmed) {
-      if (!blank) out.push('');
-      blank = true;
-      continue;
-    }
-    blank = false;
-
-    // Check if this line starts or ends a block
-    const isBlockStart = blockStarts.some(kw => trimmed.toLowerCase().startsWith(kw.toLowerCase()));
-    const isBlockEnd = blockEnds.some(kw => trimmed.toLowerCase().startsWith(kw.toLowerCase()));
-
-    // Update block state
-    if (isBlockEnd) {
-      insideBlock = false;
-    }
-
-    // Format the line content (collapse multiple spaces, but preserve structure)
-    const formattedContent = trimmed.replace(/\s+/g, ' ');
-
-    // Apply indentation: 1 tab inside blocks, none for block start/end
-    if (insideBlock && !isBlockStart && !isBlockEnd) {
-      out.push('\t' + formattedContent);
-    } else {
-      out.push(formattedContent);
-    }
-
-    // After processing, update block state for next line
-    if (isBlockStart) {
-      insideBlock = true;
-    }
-  }
-  return out.join('\n').trim() + '\n';
-}
 import MonacoEditor from './MonacoEditor';
 import type { OpenTab, SavedSimulationControls } from '../services/workspace/types';
 import { BNGLModel, SimulationOptions, ValidationWarning, EditorMarker } from '../types';
@@ -468,7 +416,14 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               <DropdownItem onClick={() => onExportODE?.()} disabled={!modelExists}>Export ODE</DropdownItem>
             </Dropdown>
 
-            <Button variant="subtle" onClick={() => onCodeChange(formatBNGLMini(code))} className="h-9 px-2.5 @[620px]:px-3 whitespace-nowrap shrink-0 inline-flex items-center gap-1" title="Format BNGL code" aria-label="Format BNGL code">
+            <Button
+              variant="subtle"
+              onClick={() => onCodeChange(formatBNGL(code))}
+              disabled={!code?.trim()}
+              className="h-9 px-2.5 @[620px]:px-3 whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+              title={!code?.trim() ? 'Enter BNGL code to format' : 'Format BNGL code (preserves comments)'}
+              aria-label="Format BNGL code"
+            >
               <span className="hidden @[620px]:inline">Format</span>
               <svg className="w-4 h-4 @[620px]:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M4 7h16" />

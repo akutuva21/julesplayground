@@ -232,6 +232,15 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
     );
   }
 
+  const isNfsimModel = Boolean(
+    model?.simulationPhases?.some((p) => p.method === 'nf' || p.method === 'nfsim')
+  );
+  const analyzeDisabledReason = isAnalyzing
+    ? 'Temporal analysis is currently running.'
+    : !firingLog || firingLog.length === 0
+      ? 'Run Step 1 (Run SSA with Firing Log) first to record reaction firing events.'
+      : undefined;
+
   return (
     <div className="space-y-4 h-full flex flex-col overflow-auto p-2">
       <div className="p-3 rounded-md bg-blue-100 dark:bg-blue-900/50 text-blue-800 dark:text-blue-200 flex items-start gap-3 shrink-0">
@@ -242,6 +251,12 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
         </p>
       </div>
 
+      {isNfsimModel && (
+        <div role="status" className="p-3 rounded-md border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200 text-xs shrink-0">
+          This model declares a network-free (NFsim) action. Temporal Firing Analysis uses network-based SSA, which requires expanding the reaction network first.
+        </div>
+      )}
+
       <Card className="p-4 shrink-0">
         <div className="flex gap-2 items-center flex-wrap">
           <Button onClick={handleRunSSA} disabled={isSimulating}>
@@ -251,6 +266,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
           <Button
             onClick={handleAnalyze}
             disabled={isAnalyzing || !firingLog || firingLog.length === 0}
+            title={analyzeDisabledReason}
             variant={firingLog && firingLog.length > 0 ? 'primary' : 'secondary'}
           >
             {isAnalyzing && <LoadingSpinner className="w-4 h-4 mr-2" />}
@@ -262,9 +278,13 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
           {isAnalyzing && (
             <Button variant="danger" onClick={handleCancelAnalyze}>Cancel Analysis</Button>
           )}
-          {firingLog && (
+          {firingLog ? (
             <span className="text-xs text-slate-500 dark:text-slate-300">
               {firingLog.length.toLocaleString()} firing events recorded
+            </span>
+          ) : (
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              Run Step 1 first to record SSA firing events before Step 2 becomes available.
             </span>
           )}
           {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
@@ -272,7 +292,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       </Card>
 
       {error && (
-        <div className="p-3 rounded-md bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 text-sm shrink-0">
+        <div role="alert" className="p-3 rounded-md bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 text-sm shrink-0">
           {error}
         </div>
       )}

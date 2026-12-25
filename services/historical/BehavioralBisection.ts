@@ -45,6 +45,9 @@ export interface BisectionOptions {
 }
 
 export interface BisectionResult {
+    transitionFound: boolean;
+    rootMatched?: boolean;
+    headMatched?: boolean;
     transitionFrom: ModelVersion;
     transitionTo: ModelVersion;
     steps: number;
@@ -256,8 +259,11 @@ export async function bisectBehavior(
     const headResult = await test(history[history.length - 1]);
 
     if (rootResult === headResult) {
-        // No transition detected; return root->head as the "transition" with a note
+        // No transition detected; preserve root/head endpoints with transitionFound=false
         return {
+            transitionFound: false,
+            rootMatched: rootResult,
+            headMatched: headResult,
             transitionFrom: history[0],
             transitionTo: history[history.length - 1],
             steps: stepCount,
@@ -282,6 +288,9 @@ export async function bisectBehavior(
     }
 
     return {
+        transitionFound: true,
+        rootMatched: rootResult,
+        headMatched: headResult,
         transitionFrom: history[lo],
         transitionTo: history[hi],
         steps: stepCount,

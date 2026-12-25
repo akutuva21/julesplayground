@@ -250,3 +250,44 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 - **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
 - **[MEDIUM / RuleHub Data]** A `Mitra 2019` gallery variant failed parse with `Unknown parameter dependency 'a0__FREE' referenced by 'a0'` (RuleHub model fixture, out of scope for BNG Playground repo edits).
 - **[LOW / Upstream BNG3 WASM]** Upstream `bng3_finite` `mode: 'one_phase'` quirk (workaround implemented in `services/bng3Loader.ts`) should also be fixed upstream in `RuleWorld/BNG3`.
+
+---
+
+## 2026-12-25 — Live Site Exploratory Audit (`https://ruleworld.github.io/bngplayground/`)
+
+- **Base commit:** `origin/main` (`e57a702d`; no open `fix/live-audit-*` PRs; deduplicated against open PRs `#1215`, `#1216`, `#1217`).
+- **Random seeds:** `2026-12-25-b188f108` (Pass 1), `2026-12-25-full-40b2dea5` (Pass 2/3), `2026-12-25-p4-1a4f9814` (Pass 4).
+- **Random models tested from live Model Gallery (plus default `AB` and broken/gibberish inputs):**
+  1. `Process Cell Adhesion Strength` (*Feature Demos & NFsim*) — loaded & parsed cleanly.
+  2. `Repressilator` (*Tutorials*) — loaded & parsed cleanly (0 errors, 3 linter warnings).
+  3. `Inflammasome Activation` (*Immunology*) — loaded & parsed cleanly.
+  4. `Compartment Nested Transport` (*Feature Demos & NFsim* — compartmental ODE) — loaded, parsed, simulated cleanly (3 curves).
+  5. `Korwek 2023` (*Published Models* — ODE) — loaded, parsed, simulated cleanly (42 curves).
+  6. `Autophagy Regulation` (*Metabolism* — ODE) — loaded, parsed, simulated cleanly (5 curves; verified inside OPFS project ZIP export).
+- **Controls & tabs exercised (`1280x800`, Explorer closed & open — `0` uncaught `pageerror`s):**
+  - **Header & modals:** Code / Designer Mode (including gibberish input check), Explorer toggle, Share modal, BNGL Syntax Guide, About BNG Playground, Theme toggle, Escape dismissal on `ResultsExportDialog`.
+  - **Editor toolbar & exports:** Models gallery (categories + random sampling), Format, Parse, Run, Parameter Sliders, all 6 Editor exports (`AB.bngl`, `AB.sbml`, `AB.sedml`, `AB.omex`, `AB.net`, `AB.ode`).
+  - **Time Courses & Network:** Current View & Full Result Export ZIPs (verified via `jszip`: `manifest.json`, `README.md`, `current-view.csv`, `current-view.svg`, `observables.gdat`, `species.csv`, `settings.json`, `model.bngl`), Contact Map, Regulatory, Rules, Influence, Analysis.
+  - **Analysis dropdown (all 18 tabs, post-run + numeric fuzzing + Explorer-open clipping check):** Parameter Scan, Local Sensitivity, Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory, Trajectory Explorer, Flux Analysis (verified BNG3 CRNT + integrated fluxes), Rule Cartoons, What-If Compare, Verification, Model Explorer (`umap.html` iframe), Jupyter Export (`model_analysis.ipynb`, 18 cells, nbformat 4), Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Created Browser Project (`AuditProjDec25`), verified ZIP export (`AuditProjDec25.zip`) via `jszip`.
+
+### Findings Fixed in This PR
+
+1. **[HIGH / Destructive User Data Loss] Editor `Format` button (`formatBNGLMini`) silently deletes every `#` comment in the user's BNGL model and breaks nested block indentation**
+   - **Repro:** On the default `AB` model (or any commented model), click `Format` in the editor toolbar -> all 4 `#` comments are deleted (`629` chars -> `416` chars, `0` comments), `begin parameters` loses nesting under `begin model`, and single-line `setOption(...)` was misclassified as a block opener.
+   - **Fix:** Extracted comment- and quoted-string-preserving `formatBNGL` in `src/utils/formatBNGL.ts` with numeric `begin`/`end` nesting depth (2-space indentation), wired it in `components/EditorPanel.tsx`, and disabled `Format` when the editor is empty.
+2. **[HIGH / Scientific Correctness & Dead UI Controls] `PK/PD Framework` ignores selected Dosing Schedules (`QD × 7`, `BID × 7`, `TID × 5`, `Weekly × 4`) and Routes (`IV Infusion` + `Infusion Duration`, `Subcutaneous`/`Oral`) when generating models**
+   - **Repro:** Open `Analysis -> PK/PD Framework`, click `QD × 7` (or pick `Route = IV Infusion`, `Infusion Duration = 2`), and click `Generate Model` -> `generatePKModel` never receives `dosingEvents` or `duration`, generating a single-bolus model whose concentration decays to ~0 across all subsequent red dosing lines.
+   - **Fix:** Extended `generatePKModel` (`services/analysis/pkpd/PKTemplates.ts`) to emit native BNG3 `begin actions` blocks with `addConcentration(..., ...)` + `continue=>1` for multi-dose schedules, zero-order `k_inf` + `setParameter("k_inf", ...)` for single/repeated IV infusions, and an absorption depot when oral/SC routes are paired with direct models; synced PK Model/Route controls, added `aria-pressed` active preset styling, dirty-schedule cue, and `infusionDuration < dosingInterval` validation in `components/tabs/PKPDTab.tsx`.
+3. **[HIGH / Beginner UX & Reliability] `ComparisonPanel` (What-If Compare) and `TemporalAnalysisTab` disable primary actions with zero explanation, lack zero-parameter / NFsim guidance, and `ComparisonPanel` never aborts in-flight worker runs**
+   - **Repro:** Open `Analysis -> What-If Compare` or `Temporal Info Theory` -> `Compare` and `2. Analyze Information Flow` are disabled with `title={null}` and no inline cue; selecting a `0`-valued parameter silently multiplies `0 × factor = 0`; switching models mid-comparison leaves the worker request running.
+   - **Fix:** Added `AbortController` + `runGenerationRef` + live `Cancel` button, `title`/inline disabled hints, zero-value multiplier warning, and `role="alert"` error banner in `components/ComparisonPanel.tsx`; added Step 2 disabled `title`/hint, `role="alert"` error banner, and NFsim caveat in `components/tabs/TemporalAnalysisTab.tsx`.
+4. **[MEDIUM / Scientific Honesty & Beginner UX] `VersionHistoryTab` uses blocking `window.confirm` for Clear, snaps blank bisection Threshold to `0`, omits disabled hints, and reports false transitions when no behavioral change occurred**
+   - **Repro:** Open `Analysis -> Version History` -> `Save Version` is disabled with `title={null}`; clicking `Clear` opens a blocking browser `window.confirm`; clearing bisection `Threshold` snaps to `0`; running bisection when root and head match prints `"Behavioral change between: Root → HEAD"`.
+   - **Fix:** Added `transitionFound` / `rootMatched` / `headMatched` to `BisectionResult` (`services/historical/BehavioralBisection.ts`) and updated `components/tabs/VersionHistoryTab.tsx` with inline two-step Clear confirmation, raw string `Threshold` validation (`aria-invalid` + `role="alert"`), disabled button tooltips, and honest `"No behavioral transition detected"` messaging.
+
+### Remaining Non-Blocking Observations
+
+- **[LOW / Live Deploy Lag]** The Explorer-open clipping on `Auto-Generate` in `Parameter Estimation` / `ABC-SMC` / `Profile Likelihood` and Designer Mode empty-reset still appeared on live GitHub Pages during the audit, but were already fixed on `origin/main` in PR `#1214` (2026-12-24).
+- **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
+- **[LOW / Upstream BNG3 WASM]** Upstream BNG3 WASM logs ANTLR `<EOF>` stderr to `console.error` during routine parsing; `0` uncaught `pageerror`s occurred.
