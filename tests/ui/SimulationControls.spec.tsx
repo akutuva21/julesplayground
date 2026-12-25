@@ -156,3 +156,52 @@ describe('SimulationControls helpers', () => {
     );
   });
 });
+
+describe('stochastic simulation options', () => {
+  it.each([
+    ['ssa', 'ssa-seed', { seed: 2000 }],
+    ['pla', 'pla-seed', { seed: 2000 }],
+    ['psa', 'psa-seed', { seed: 2000, poplevel: 100 }],
+    ['nf', 'nfsim-seed', { seed: 2000, utl: 1000, gml: 1000000 }],
+  ] as const)('submits complete numeric values for %s', async (method, seedId, expected) => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists simulationMethod={method} />);
+    fireEvent.click(screen.getByLabelText('Configure simulation options'));
+    const seed = await screen.findByLabelText('Seed');
+    expect(seed.id).toBe(`sim-${seedId}`);
+    fireEvent.change(seed, { target: { value: '2e3' } });
+    if (method === 'psa') {
+      fireEvent.change(screen.getByLabelText('Pop Level'), { target: { value: '1e2' } });
+    }
+    if (method === 'nf') {
+      fireEvent.change(screen.getByLabelText('UTL'), { target: { value: '1e3' } });
+      fireEvent.change(screen.getByLabelText(/^GML/), { target: { value: '1e6' } });
+    }
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ method, ...expected }));
+  });
+
+  it.each([
+    ['ssa', 'Seed', '7.9'],
+    ['pla', 'Seed', '-1'],
+    ['psa', 'Pop Level', '0'],
+    ['nf', 'UTL', '2.5'],
+    ['nf', 'GML', '-10'],
+    ['nf', 'Equilibrate', '-1'],
+  ] as const)('blocks invalid %s %s and allows correction', async (method, label, invalid) => {
+    const onRun = vi.fn();
+    render(<SimulationControls onRun={onRun} isSimulating={false} modelExists simulationMethod={method} />);
+    const toggle = screen.getByLabelText('Configure simulation options');
+    fireEvent.click(toggle);
+    fireEvent.change(await screen.findByLabelText(new RegExp(`^${label}`)), { target: { value: invalid } });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(label);
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), { target: { value: '' } });
+    fireEvent.click(screen.getByLabelText('Run simulation'));
+    expect(onRun).toHaveBeenCalledOnce();
+    expect(onRun.mock.calls[0][0].seed).toBeUndefined();
+    if (method === 'psa') expect(onRun.mock.calls[0][0].poplevel).toBe(100);
+  });
+});
