@@ -13,6 +13,8 @@ export interface BondInfo {
   comp1: string;
   comp2: string;
   label?: string;
+  /** Number of bonds of this endpoint type on this side of the rule. */
+  count: number;
 }
 
 export interface StateSnapshot {
@@ -192,8 +194,15 @@ export const extractBonds = (graphs: SpeciesGraph[]): Map<string, BondInfo> => {
             }
           });
 
+          const existing = bonds.get(key);
+          if (existing) {
+            existing.count += 1;
+            continue;
+          }
+
           bonds.set(key, {
             key,
+            count: 1,
             mol1: molName,
             mol2: partnerName,
             comp1: component.name,
@@ -286,28 +295,26 @@ export const detectStateChanges = (
 
   // Build maps indexed by molecule position within each pattern
   // For rules like EGFR(Y2~u) -> EGFR(Y2~p), we match molecules by their order
-  const reactantMolecules: Array<{ name: string; components: Map<string, string | undefined> }> = [];
-  const productMolecules: Array<{ name: string; components: Map<string, string | undefined> }> = [];
-
-  reactantGraphs.forEach((graph) => {
-    graph.molecules.forEach((mol) => {
-      const compMap = new Map<string, string | undefined>();
-      mol.components.forEach((comp) => {
-        compMap.set(comp.name, comp.state);
+  // Repeated component names (symmetric sites such as R(Y~0,Y~0)) keep one
+  // state per copy, matched by occurrence order like BNG2's component mapping.
+  type MoleculeStates = { name: string; components: Map<string, Array<string | undefined>> };
+  const collectStates = (graphs: SpeciesGraph[]): MoleculeStates[] => {
+    const molecules: MoleculeStates[] = [];
+    graphs.forEach((graph) => {
+      graph.molecules.forEach((mol) => {
+        const compMap = new Map<string, Array<string | undefined>>();
+        mol.components.forEach((comp) => {
+          const copies = compMap.get(comp.name);
+          if (copies) copies.push(comp.state);
+          else compMap.set(comp.name, [comp.state]);
+        });
+        molecules.push({ name: mol.name, components: compMap });
       });
-      reactantMolecules.push({ name: mol.name, components: compMap });
     });
-  });
-
-  productGraphs.forEach((graph) => {
-    graph.molecules.forEach((mol) => {
-      const compMap = new Map<string, string | undefined>();
-      mol.components.forEach((comp) => {
-        compMap.set(comp.name, comp.state);
-      });
-      productMolecules.push({ name: mol.name, components: compMap });
-    });
-  });
+    return molecules;
+  };
+  const reactantMolecules = collectStates(reactantGraphs);
+  const productMolecules = collectStates(productGraphs);
 
   // Match molecules by name and position
   // Group product molecules by name for O(1) lookups
@@ -337,20 +344,15 @@ export const detectStateChanges = (
     const productMol = productMolecules[productIdx];
 
     // Compare components between matched molecules
-    reactantMol.components.forEach((reactantState, compName) => {
-      const productState = productMol.components.get(compName);
-
-      const fromState = reactantState ?? 'unspecified';
-      const toState = productState ?? 'unspecified';
-
-      if (fromState !== toState) {
-        changes.push({
-          molecule: reactantMol.name,
-          component: compName,
-          fromState,
-          toState,
-        });
-      }
+    reactantMol.components.forEach((reactantStates, compName) => {
+      const productStates = productMol.components.get(compName) ?? [];
+      reactantStates.forEach((reactantState, copy) => {
+        const fromState = reactantState ?? 'unspecified';
+        const toState = productStates[copy] ?? 'unspecified';
+        if (fromState !== toState) {
+          changes.push({ molecule: reactantMol.name, component: compName, fromState, toState });
+        }
+      });
     });
   });
 

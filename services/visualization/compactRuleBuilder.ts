@@ -61,8 +61,10 @@ export const buildCompactRule = (rule: ReactionRule, displayName?: string): Comp
   const reactantBonds = extractBonds(reactantGraphs);
   const productBonds = extractBonds(productGraphs);
 
+  // Compare bond multiplicities: crosslinking adds a second bond of a type already present.
   productBonds.forEach((bondInfo, key) => {
-    if (!reactantBonds.has(key)) {
+    const added = bondInfo.count - (reactantBonds.get(key)?.count ?? 0);
+    for (let i = 0; i < added; i += 1) {
       operations.push({
         type: 'bind',
         target: `${bondInfo.mol1}.${bondInfo.comp1}-${bondInfo.mol2}.${bondInfo.comp2}`,
@@ -72,7 +74,8 @@ export const buildCompactRule = (rule: ReactionRule, displayName?: string): Comp
   });
 
   reactantBonds.forEach((bondInfo, key) => {
-    if (!productBonds.has(key)) {
+    const removed = bondInfo.count - (productBonds.get(key)?.count ?? 0);
+    for (let i = 0; i < removed; i += 1) {
       operations.push({
         type: 'unbind',
         target: `${bondInfo.mol1}.${bondInfo.comp1}-${bondInfo.mol2}.${bondInfo.comp2}`,

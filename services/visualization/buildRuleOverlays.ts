@@ -113,26 +113,24 @@ function buildSingleOverlay(
   const reactantBonds = extractBonds(reactantGraphs);
   const productBonds = extractBonds(productGraphs);
 
-  // Bonds in reactants but not products → REMOVED (center)
-  // Bonds in both → PRESERVED (context)
+  // Compare bond multiplicities per endpoint type: extra reactant bonds are
+  // REMOVED (center), extra product bonds ADDED (center), shared ones PRESERVED (context).
   for (const [key, bondInfo] of reactantBonds) {
-    if (!productBonds.has(key)) {
-      overlay.center.bondsRemoved.push(
-        bondPairFromInfo(bondInfo),
-      );
-    } else {
+    const productCount = productBonds.get(key)?.count ?? 0;
+    for (let i = productCount; i < bondInfo.count; i++) {
+      overlay.center.bondsRemoved.push(bondPairFromInfo(bondInfo));
+    }
+    if (productCount > 0) {
       const pair = bondPairFromInfo(bondInfo);
       overlay.context.requiredBonds.push(pair);
       overlay.productContext.requiredBonds.push(pair);
     }
   }
 
-  // Bonds in products but not reactants → ADDED (center)
   for (const [key, bondInfo] of productBonds) {
-    if (!reactantBonds.has(key)) {
-      overlay.center.bondsAdded.push(
-        bondPairFromInfo(bondInfo),
-      );
+    const reactantCount = reactantBonds.get(key)?.count ?? 0;
+    for (let i = reactantCount; i < bondInfo.count; i++) {
+      overlay.center.bondsAdded.push(bondPairFromInfo(bondInfo));
     }
   }
 
