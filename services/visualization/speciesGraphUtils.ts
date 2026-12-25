@@ -13,6 +13,8 @@ export interface BondInfo {
   comp1: string;
   comp2: string;
   label?: string;
+  /** Number of bonds of this endpoint type on this side of the rule. */
+  count: number;
 }
 
 export interface StateSnapshot {
@@ -192,8 +194,15 @@ export const extractBonds = (graphs: SpeciesGraph[]): Map<string, BondInfo> => {
             }
           });
 
+          const existing = bonds.get(key);
+          if (existing) {
+            existing.count += 1;
+            continue;
+          }
+
           bonds.set(key, {
             key,
+            count: 1,
             mol1: molName,
             mol2: partnerName,
             comp1: component.name,
