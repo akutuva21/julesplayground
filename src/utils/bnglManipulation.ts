@@ -1,9 +1,35 @@
-
-// @ts-nocheck
 export interface Parameter {
     name: string;
     value: number;
     lineIndex: number;
+}
+
+interface LiteralParameterLine {
+    head: string;
+    name: string;
+    literal: string;
+    tail: string;
+}
+
+// BNG2 ParamList::readString grammar: [index] [label:] name[=]Expression [# comment].
+// Only plain numeric literals are slider-editable; expressions such as `2*kf` are not.
+const LITERAL_PARAMETER_LINE =
+    /^(\s*(?:\d+\s+)?(?:\w+\s*:\s+)?)([A-Za-z_]\w*)(\s*=\s*|\s+)([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(\s*)$/;
+
+function parseLiteralParameterLine(line: string): LiteralParameterLine | null {
+    const hash = line.indexOf('#');
+    const code = hash < 0 ? line : line.slice(0, hash);
+    const comment = hash < 0 ? '' : line.slice(hash);
+    const match = LITERAL_PARAMETER_LINE.exec(code);
+    if (!match) return null;
+    return { head: match[1] + match[2] + match[3], name: match[2], literal: match[4], tail: match[5] + comment };
+}
+
+/** Replace the numeric literal of parameter `name` on `line`; null when the line does not define it as a literal. */
+export function setParameterLiteral(line: string, name: string, newValue: number): string | null {
+    const parsed = parseLiteralParameterLine(line);
+    if (!parsed || parsed.name !== name) return null;
+    return `${parsed.head}${newValue}${parsed.tail}`;
 }
 
 export function parseParameters(code: string): Parameter[] {
@@ -21,18 +47,9 @@ export function parseParameters(code: string): Parameter[] {
             inParamBlock = false;
             continue;
         }
-
-        if (inParamBlock && line && !line.startsWith('#')) {
-            const parts = line.split(/\s+/);
-            if (parts.length >= 2) {
-                const name = parts[0];
-                const valStr = parts[1];
-                const val = parseFloat(valStr);
-                if (!isNaN(val)) {
-                    parameters.push({ name, value: val, lineIndex: i });
-                }
-            }
-        }
+        if (!inParamBlock) continue;
+        const parsed = parseLiteralParameterLine(lines[i]);
+        if (parsed) parameters.push({ name: parsed.name, value: Number(parsed.literal), lineIndex: i });
     }
     return parameters;
 }
@@ -40,51 +57,20 @@ export function parseParameters(code: string): Parameter[] {
 export function updateParameterInCode(code: string, param: Parameter, newValue: number): string {
     const lines = code.split(/\r?\n/);
     if (param.lineIndex >= lines.length) return code;
-
-    const line = lines[param.lineIndex];
-    // Regex to match "Name Value Comment/End"
-    // Group 1: Name and whitespace
-    // Group 2: The value (scientific notation supported)
-    // Group 3: The rest (comments)
-    const nameRegex = new RegExp(`(${param.name}\\s+)([\\d\\.eE\\-\\+]+)(.*)`);
-    const match = line.match(nameRegex);
-
-    if (match) {
-        // Determine precision based on input? Or just use default string
-        // Using simple string conversion for now
-        const newCodeLine = line.replace(nameRegex, `$1${newValue}$3`);
-        lines[param.lineIndex] = newCodeLine;
-        return lines.join('\n');
-    }
-    return code;
+    const updated = setParameterLiteral(lines[param.lineIndex], param.name, newValue);
+    if (updated === null) return code;
+    lines[param.lineIndex] = updated;
+    return lines.join('\n');
 }
 
 export function perturbParameters(code: string, variationPercent: number): string {
-    const params = parseParameters(code);
-
-    // To avoid line index shifting if we modified lines directly (we aren't adding/removing lines, so indices stay valid)
-    // But updating 'newCode' repeatedly is inefficient if we re-split every time.
-    // Better to split once, update array, join once.
-
     const lines = code.split(/\r?\n/);
-
-    params.forEach(p => {
-        const line = lines[p.lineIndex];
-        const nameRegex = new RegExp(`(${p.name}\\s+)([\\d\\.eE\\-\\+]+)(.*)`);
-        const match = line.match(nameRegex);
-
-        if (match) {
-            // Perturb value: val * (1 + rand(-v, v))
-            // e.g. 10% variation => rand(-0.1, 0.1)
-            const randomFactor = (Math.random() * 2 - 1) * (variationPercent / 100);
-            const perturbedValue = p.value * (1 + randomFactor);
-
-            // Format to reasonable precision to avoid 1.00000000000002
-            const formattedValue = Number(perturbedValue.toPrecision(6)); // 6 sig figs
-
-            lines[p.lineIndex] = line.replace(nameRegex, `$1${formattedValue}$3`);
-        }
-    });
+    for (const p of parseParameters(code)) {
+        // Perturb value: val * (1 + rand(-v, v)); 6 significant figures avoids 1.00000000000002.
+        const randomFactor = (Math.random() * 2 - 1) * (variationPercent / 100);
+        const formattedValue = Number((p.value * (1 + randomFactor)).toPrecision(6));
+        lines[p.lineIndex] = setParameterLiteral(lines[p.lineIndex], p.name, formattedValue) ?? lines[p.lineIndex];
+    }
     return lines.join('\n');
 }
 

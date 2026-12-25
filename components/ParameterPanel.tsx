@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { parseParameters, type Parameter } from '../src/utils/bnglManipulation';
+import { parseParameters, setParameterLiteral, type Parameter } from '../src/utils/bnglManipulation';
 
 interface ParameterPanelProps {
   code: string;
@@ -113,10 +113,10 @@ export const ParameterPanel: React.FC<ParameterPanelProps> = ({ code, onCodeChan
     const line = lines[target.lineIndex];
     if (line === undefined) return;
 
-    const nameRegex = new RegExp(`(${target.name}\\s+)([\\d\\.eE\\-\\+]+)(.*)`);
-    if (!nameRegex.test(line)) return;
+    const updated = setParameterLiteral(line, target.name, value);
+    if (updated === null) return;
 
-    lines[target.lineIndex] = line.replace(nameRegex, `$1${value}$3`);
+    lines[target.lineIndex] = updated;
     const nextCode = lines.join('\n');
     latestCodeRef.current = nextCode;
     // `immediate` skips the editor-typing debounce so the plots track the slider.
