@@ -95,3 +95,30 @@ it('locks measurement edits during a fit and unlocks them after cancellation', a
   expect(input.matches(':disabled')).toBe(false);
   expect(input.value).toBe('time,A\n0,10\n1,6');
 });
+
+it('keeps budget overruns and changed settings tied to the completed fit', async () => {
+  analyze.mockResolvedValueOnce({
+    result: { bestParams: [0.5], bestCost: 0, converged: false, evaluations: 51 },
+  });
+  fireEvent.change(screen.getByLabelText('Experimental data CSV'), {
+    target: { value: 'time,A\n0,10\n1,6' },
+  });
+  const budget = screen.getByLabelText('Evaluation budget');
+  fireEvent.change(budget, { target: { value: '50' } });
+  run();
+  await screen.findByText('Export ready');
+  expect(screen.getByText(/exceeded the requested budget of 50/)).toBeTruthy();
+  expect(screen.queryByText(/previous fit/)).toBeNull();
+  for (const [input, changed, original] of [
+    [budget, '500', '50'],
+    [screen.getByLabelText('Algorithm'), 'de', 'nelder-mead'],
+    [screen.getByLabelText('Max'), '3', '10'],
+  ] as const) {
+    fireEvent.change(input, { target: { value: changed } });
+    expect(screen.getByText(/previous fit/)).toBeTruthy();
+    expect(screen.getByText(/exceeded the requested budget of 50/)).toBeTruthy();
+    expect(exported.settings?.analysis).toMatchObject({ requestedEvaluations: 50 });
+    fireEvent.change(input, { target: { value: original } });
+    expect(screen.queryByText(/previous fit/)).toBeNull();
+  }
+});

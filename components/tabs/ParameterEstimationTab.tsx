@@ -135,7 +135,10 @@ interface EstimationResult {
   bestPredictions: Map<string, number[]>;
   nominalValues: number[];
   algorithm: FitAlgorithm;
-  settings: Record<string, unknown>;
+  settings: Record<string, unknown> & {
+    requestedEvaluations: number;
+    bounds: Array<{ name: string; initial: number; min: number; max: number }>;
+  };
 }
 
 // Default data for testing - uses typical BNGL observable names
@@ -658,7 +661,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           bestPredictions,
           nominalValues,
           algorithm,
-          settings: { inputFormat: importMode, bounds: effectiveParamBounds, parameterOverrides, optimizer, observableNames: bng3ObsNames },
+          settings: {
+            inputFormat: importMode, bounds: effectiveParamBounds, parameterOverrides,
+            optimizer, requestedEvaluations: maxEval, observableNames: bng3ObsNames,
+          },
         });
         const initialVisible = new Set<string>();
         bng3ObsNames.forEach((obs) => {
@@ -787,6 +793,19 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       },
     });
   }, [completedModelSource, fitComparisonData, fitComparisonSeries, fitInputData, result, visibleFitSeries]);
+
+  const settingsChanged = result && (
+    !estimationValidation.isValid ||
+    result.algorithm !== algorithm ||
+    result.settings.requestedEvaluations !== Number(nIterations) ||
+    (importMode === 'csv' && (
+      result.settings.bounds.length !== priors.length ||
+      result.settings.bounds.some(({ name, initial, min, max }, i) => {
+        const prior = priors[i];
+        return prior.name !== name || prior.mean !== initial || prior.min !== min || prior.max !== max;
+      })
+    ))
+  );
 
   if (!model) {
     return <EmptyState title="No Model Loaded" description="Parse a model to perform parameter estimation." />;
@@ -1185,6 +1204,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 </Button>
               </div>
             </div>
+            {settingsChanged && (
+              <p role="status" className="text-sm text-amber-800 dark:text-amber-300">
+                Settings changed. The chart, estimates and export still show the previous fit. Run estimation again to apply your changes.
+              </p>
+            )}
             {/* Summary Metrics */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Card className="p-4 border-l-4 border-teal-500 relative overflow-hidden">
@@ -1209,6 +1233,13 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 <div className="text-2xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
                   {result.evaluations}
                 </div>
+                {result.evaluations > result.settings.requestedEvaluations ? (
+                  <p role="alert" className="text-xs text-amber-800 dark:text-amber-300">
+                    The optimizer exceeded the requested budget of {result.settings.requestedEvaluations} evaluations.
+                  </p>
+                ) : (
+                  <p className="text-xs">Requested budget: {result.settings.requestedEvaluations}</p>
+                )}
                 <div className="text-[10px] text-indigo-600 font-medium mt-1">{result.algorithm} · {result.convergence ? 'Converged' : 'Did not converge'}</div>
               </Card>
             </div>
