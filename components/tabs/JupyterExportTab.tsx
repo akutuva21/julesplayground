@@ -7,7 +7,6 @@
 
 import React, { useState } from 'react';
 import { BNGLModel, SimulationResults } from '../../types';
-import { generateJupyterNotebookContent } from '../../src/utils/jupyterExport';
 import { downloadTextFile } from '../../src/utils/download';
 import { Card } from '../ui/Card';
 
@@ -20,15 +19,16 @@ interface JupyterExportTabProps {
 export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglCode = '', results = null }) => {
   const [isExporting, setIsExporting] = useState(false);
 
-  const handleExport = () => {
-    if (!model && !bnglCode) return;
+  const handleExport = async () => {
+    if (isExporting || (!model && !bnglCode)) return;
     setIsExporting(true);
 
     try {
       const codeToExport = bnglCode || ''; // Assume code is passed explicitly or available via model (though BNGLModel usually stores parsed structure)
       const modelName = model?.name || 'model';
       const cleanName = modelName.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-      
+
+      const { generateJupyterNotebookContent } = await import('../../src/utils/jupyterExport');
       const content = generateJupyterNotebookContent(codeToExport, cleanName, { simulationResults: results });
       
       downloadTextFile(

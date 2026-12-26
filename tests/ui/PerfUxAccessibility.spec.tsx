@@ -31,17 +31,26 @@ import { ABCSMCTab } from '../../components/tabs/ABCSMCTab';
 import { PKPDTab } from '../../components/tabs/PKPDTab';
 import { TimeSeriesChart } from '../../components/charts/TimeSeriesChart';
 import { EditorTabBar } from '../../components/workspace/EditorTabBar';
+import { FileNavigator } from '../../components/workspace/FileNavigator';
+import { HeatmapChart } from '../../components/HeatmapChart';
+import { CHART_AXIS_LABEL_STYLE, CHART_TICK } from '../../src/utils/chartStyle';
 import type { BNGLModel } from '../../types';
 
 vi.mock('../../components/ContactMapViewer', () => ({
   ContactMapViewer: () => <div data-testid="contact-map-viewer-stub" />,
 }));
 
-vi.mock('@monaco-editor/react', () => ({
-  default: ({ theme }: { theme?: string }) => (
-    <div data-testid="monaco-editor-stub" data-theme={theme ?? ''} />
-  ),
-}));
+vi.mock('../../components/MonacoEditor', () => {
+  const MockMonacoEditor = ({ language, readOnly, ariaLabel }: { language?: string; readOnly?: boolean; ariaLabel?: string }) => (
+    <div
+      data-testid="monaco-editor-stub"
+      data-language={language ?? ''}
+      data-readonly={String(Boolean(readOnly))}
+      aria-label={ariaLabel ?? 'Code editor'}
+    />
+  );
+  return { default: MockMonacoEditor, MonacoEditor: MockMonacoEditor };
+});
 
 const sampleModel: BNGLModel = {
   name: 'test_a11y_model',
@@ -463,7 +472,9 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     );
 
     const monacoStub = await within(container).findByTestId('monaco-editor-stub');
-    expect(monacoStub.getAttribute('data-theme')).toBe('bngl-designer-dark');
+    expect(monacoStub.getAttribute('data-language')).toBe('bngl');
+    expect(monacoStub.getAttribute('data-readonly')).toBe('true');
+    expect(monacoStub.getAttribute('aria-label')).toBe('Generated BNGL code');
 
     // Switch to INDRA NLP tab and verify Generated BNGL line count contrast + INDRA Guide focus trap
     const indraTab = within(container).getByRole('tab', { name: 'INDRA NLP' });
@@ -790,5 +801,113 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     fireEvent.keyDown(alphaBtn, { key: 'ArrowRight' });
     expect(onSelectTab).toHaveBeenCalledWith('t2');
     expect(document.activeElement).toBe(betaBtn);
+  });
+
+  it('uses theme-aware currentColor fills for HeatmapChart and shared chartStyle axes', () => {
+    expect(CHART_TICK.fill).toBe('currentColor');
+    expect(CHART_AXIS_LABEL_STYLE.fill).toBe('currentColor');
+
+    const { container } = render(
+      <HeatmapChart
+        data={[
+          { x: 1, y: 10, value: 0.25 },
+          { x: 2, y: 20, value: 0.75 },
+        ]}
+        xAxisLabel="k1"
+        yAxisLabel="k2"
+        zAxisLabel="A"
+        width={320}
+        height={240}
+      />,
+    );
+
+    const svg = container.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute('class')).toContain('dark:text-slate-200');
+    const texts = Array.from(container.querySelectorAll('svg text'));
+    expect(texts.length).toBeGreaterThanOrEqual(4);
+    for (const t of texts) {
+      expect(t.getAttribute('fill')).toBe('currentColor');
+    }
+  });
+
+  it('renders keyboard-focusable non-nested buttons and focus-visible actions in FileNavigator', () => {
+    const onOpenFile = vi.fn();
+    const onToggleDirectory = vi.fn();
+    const { container } = render(
+      <FileNavigator
+        snapshot={{
+          workspace: {
+            id: 'ws-1',
+            name: 'Demo',
+            kind: 'opfs',
+            readOnly: false,
+          },
+          tree: [
+            {
+              kind: 'directory',
+              name: 'models',
+              path: 'models',
+              children: [{ kind: 'file', name: 'egfr.bngl', path: 'models/egfr.bngl' }],
+            },
+          ],
+          expandedDirs: ['models'],
+          openTabs: [
+            {
+              id: 'tab-1',
+              title: 'egfr.bngl',
+              path: 'models/egfr.bngl',
+              content: '',
+              saveState: 'saved',
+              isScratch: false,
+              readOnly: false,
+            },
+          ],
+          activeTabId: 'tab-1',
+          recentWorkspaces: [],
+          pendingReconnect: null,
+          recoveryDrafts: [],
+          isLoadingTree: false,
+          settings: { autoSaveEnabled: true, notifyOnSave: false },
+          simulationControlsByPath: {},
+        }}
+        capabilities={{ localDirectory: false, opfs: true }}
+        onCloseSidebar={vi.fn()}
+        onOpenLocalFolder={vi.fn(async () => true)}
+        onCreateBrowserProject={vi.fn(async () => true)}
+        onReconnectWorkspace={vi.fn(async () => true)}
+        onRemoveRecent={vi.fn(async () => {})}
+        onCloseWorkspace={vi.fn(async () => {})}
+        onRefreshTree={vi.fn(async () => {})}
+        onToggleDirectory={onToggleDirectory}
+        onOpenFile={onOpenFile}
+        onCreateFile={vi.fn(async () => {})}
+        onCreateFolder={vi.fn(async () => {})}
+        onRenameEntry={vi.fn(async () => {})}
+        onDeleteEntry={vi.fn(async () => {})}
+        onExportZip={vi.fn(async () => {})}
+        onImportZip={vi.fn(async () => {})}
+        onApplyRecoveryDraft={vi.fn(async () => {})}
+        onDismissRecoveryDraft={vi.fn(async () => {})}
+        onOpenFromUrl={vi.fn(async () => {})}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const dirBtn = within(container).getByRole('button', { name: 'models' });
+    expect(dirBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(dirBtn.querySelector('button')).toBeNull();
+    fireEvent.click(dirBtn);
+    expect(onToggleDirectory).toHaveBeenCalledWith('models');
+
+    const fileBtn = within(container).getByRole('button', { name: 'egfr.bngl' });
+    expect(fileBtn.getAttribute('aria-current')).toBe('page');
+    expect(fileBtn.querySelector('button')).toBeNull();
+    fireEvent.click(fileBtn);
+    expect(onOpenFile).toHaveBeenCalledWith('models/egfr.bngl');
+
+    const renameBtn = within(container).getByRole('button', { name: 'Rename egfr.bngl' });
+    expect(renameBtn.parentElement?.className).toContain('group-focus-within:opacity-100');
+    expect(renameBtn.parentElement?.className).not.toContain('hidden');
   });
 });

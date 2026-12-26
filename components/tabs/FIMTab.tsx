@@ -462,15 +462,15 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
           {result.eigenvalues.length > 0 && (
             <div>
               <p className="text-sm font-medium text-gray-700 dark:text-slate-300 mb-2">FIM Eigenvalue Spectrum</p>
-              <div style={{ width: '100%', height: 150 }}>
+              <div className="text-slate-700 dark:text-slate-200" style={{ width: '100%', height: 150 }}>
                 <ResponsiveContainer>
                   <LineChart
                     data={result.eigenvalues.map((ev, i) => ({ index: i + 1, eigenvalue: ev }))}
                     margin={{ top: 5, right: 15, left: 10, bottom: 5 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                    <XAxis dataKey="index" tick={{ fontSize: 10 }} />
-                    <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => Number(v).toExponential(1)} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.25)" />
+                    <XAxis dataKey="index" stroke="currentColor" tick={{ fontSize: 10, fill: 'currentColor' }} />
+                    <YAxis stroke="currentColor" tick={{ fontSize: 10, fill: 'currentColor' }} tickFormatter={(v) => Number(v).toExponential(1)} />
                     <Tooltip formatter={(value: any) => [Number(value).toExponential(3), 'Eigenvalue']} labelFormatter={(label) => `Index ${label}`} />
                     <Line type="monotone" dataKey="eigenvalue" stroke="#7c3aed" strokeWidth={2} dot={{ r: 3 }} />
                   </LineChart>

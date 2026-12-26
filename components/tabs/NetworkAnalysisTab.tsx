@@ -513,7 +513,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
 
   if (!model) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 text-slate-400 dark:text-slate-300 text-sm gap-2">
+      <div className="flex flex-col items-center justify-center h-64 text-slate-600 dark:text-slate-300 text-sm gap-2">
         <span className="text-3xl">🕸️</span>
         <p>Parse a BNGL model to enable network analysis.</p>
       </div>
@@ -695,15 +695,15 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
               <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Degree Distribution
               </div>
-              <div className="p-2 flex-1" style={{ minHeight: 280 }}>
+              <div className="p-2 flex-1 text-slate-700 dark:text-slate-200" style={{ minHeight: 280 }}>
                 {degreeHistogram.length === 0 ? (
                   <div className="flex items-center justify-center h-full text-slate-600 dark:text-slate-300 text-xs">No degree data</div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={degreeHistogram} margin={{ top: 8, right: 12, bottom: 28, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="rgba(100,116,139,0.2)" />
-                      <XAxis dataKey="degree" label={{ value: 'Degree', position: 'insideBottom', offset: -14, fontSize: 11 }} tick={{ fontSize: 10 }} />
-                      <YAxis label={{ value: 'Nodes', angle: -90, position: 'insideLeft', offset: 10, fontSize: 11 }} tick={{ fontSize: 10 }} allowDecimals={false} />
+                      <XAxis dataKey="degree" stroke="currentColor" label={{ value: 'Degree', position: 'insideBottom', offset: -14, fontSize: 11, fill: 'currentColor' }} tick={{ fontSize: 10, fill: 'currentColor' }} />
+                      <YAxis stroke="currentColor" label={{ value: 'Nodes', angle: -90, position: 'insideLeft', offset: 10, fontSize: 11, fill: 'currentColor' }} tick={{ fontSize: 10, fill: 'currentColor' }} allowDecimals={false} />
                       <Tooltip contentStyle={{ fontSize: 12 }} formatter={(value) => [typeof value === 'number' ? value : Number(value ?? 0), 'Nodes']} labelFormatter={(d) => `Degree: ${d}`} />
                       <Bar dataKey="count" radius={[3, 3, 0, 0]}>
                         {degreeHistogram.map((_entry, idx) => (
@@ -791,7 +791,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
                                     Hub
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400">Node</span>
+                                  <span className="text-slate-600 dark:text-slate-300">Node</span>
                                 )}
                               </td>
                             )}
@@ -801,7 +801,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
                     </tbody>
                   </table>
                   {sortedRows.length > 200 && (
-                    <div className="px-3 py-2 text-xs text-slate-400 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700">
+                    <div className="px-3 py-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700">
                       Showing top 200 of {sortedRows.length} nodes — sort to see top ranked nodes.
                     </div>
                   )}

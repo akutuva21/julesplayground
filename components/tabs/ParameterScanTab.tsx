@@ -1163,7 +1163,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           <div className="flex gap-2 justify-end items-center">
             {scanProvenance?.bng3_commit && (
               <span
-                className="text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                className="text-[10px] font-mono text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
                 title={`BNG3 commit ${scanProvenance.bng3_commit} (ABI v${scanProvenance.abi_version ?? '?'})`}
                 data-testid="bng3-scan-provenance-badge"
               >
@@ -1208,7 +1208,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           <div className="flex gap-2 justify-end items-center">
             {scanProvenance?.bng3_commit && (
               <span
-                className="text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                className="text-[10px] font-mono text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
                 title={`BNG3 commit ${scanProvenance.bng3_commit} (ABI v${scanProvenance.abi_version ?? '?'})`}
                 data-testid="bng3-scan-provenance-badge"
               >

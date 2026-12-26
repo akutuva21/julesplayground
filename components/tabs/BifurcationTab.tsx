@@ -653,7 +653,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
               Hopf bifurcation detected: dashed points beyond the Hopf threshold reflect oscillatory ODE endpoints rather than stable equilibria.
             </div>
           )}
-          <div className="w-full" style={{ height: 300 }}>
+          <div className="w-full text-slate-700 dark:text-slate-200" style={{ height: 300 }}>
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 5, right: 20, bottom: 30, left: 20 }}>
                 <CartesianGrid {...CHART_GRID} />
