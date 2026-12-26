@@ -348,16 +348,16 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const parsed = hasRequiredPetabFiles
         ? parsePEtab(buildPetabFileMap())
         : parsePEtabCombined(petabText);
-      const observableCount = Object.keys(parsed.measurements[0]?.values ?? {}).length;
+      const names = Array.from(new Set(parsed.measurements.flatMap(point => Object.keys(point.values))));
       return {
         timePoints: parsed.measurements.length,
-        observableCount,
+        names,
         error: null as string | null,
       };
     } catch (err) {
       return {
         timePoints: 0,
-        observableCount: 0,
+        names: [],
         error: err instanceof Error ? err.message : String(err),
       };
     }
@@ -389,7 +389,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   );
 
   const hasDataInput = importMode === 'csv' ? parsedData.length > 0 : (hasRequiredPetabFiles || petabText.trim().length > 0);
-  const hasObservableOverlap = importMode === 'csv' ? sharedObsNames.length > 0 : true;
+  const inputNames = importMode === 'csv' ? dataObsNames : petabPreview?.names ?? [];
+  const unmatchedNames = inputNames.filter(name => !observableNames.includes(name));
+  const hasObservableOverlap = inputNames.length > unmatchedNames.length;
   const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && estimationValidation.isValid && !isRunning;
 
   const handlePetabFileUpload = async (
@@ -656,7 +658,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const bestPredictions = new Map(bng3ObsNames.map(name => [name, bestSim.data.map(row => row[name])]));
       const sse = bng3Fit.bestCost;
       if (isMountedRef.current && !controller.signal.aborted) {
-        setFitInputData(effectiveData);
+        // Keep the exported measurements aligned with the optimizer's dense matrix.
+        setFitInputData(timePoints.map((time, i) => ({
+          time,
+          values: Object.fromEntries(bng3ObsNames.map((name, j) => [name, obsMatrix[i][j]])),
+        })));
         setCompletedModelSource(source);
         setResult({
           parameters: paramNames,
@@ -961,7 +967,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 : 'Paste or upload PEtab parameter and measurement files above to enable estimation.'}
             </p>
           )}
-          {!isRunning && importMode === 'csv' && parsedData.length > 0 && sharedObsNames.length === 0 && (
+          {!isRunning && hasDataInput && inputNames.length > 0 && !hasObservableOverlap && (
             <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-2 font-medium" role="alert">
               ⚠️ Cannot run: The experimental data has no observables that match the current model. Check the column names!
             </p>
@@ -978,6 +984,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 space-y-6 @[900px]:overflow-y-auto">
         {/* Experimental Data Editor - show when not results or as collapsible */}
+        {hasObservableOverlap && unmatchedNames.length > 0 && (
+          <p role="alert" className="break-words text-xs text-amber-800 dark:text-amber-300">
+            Unmatched observables excluded from fitting and the measurement export: {unmatchedNames.join(', ')}.
+          </p>
+        )}
         {(!result || isRunning) && (
           <Card className="p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
@@ -1114,7 +1125,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                     {petabPreview?.error
                       ? `Parse error: ${petabPreview.error}`
                       : petabPreview
-                        ? `${petabPreview.timePoints} TP | ${petabPreview.observableCount} Obs`
+                        ? `${petabPreview.timePoints} TP | ${petabPreview.names.length} Obs`
                         : Object.values(petabFiles).filter(Boolean).length > 0
                           ? `${Object.values(petabFiles).filter(Boolean).length} file(s) loaded`
                           : 'Parsed at run time'}
