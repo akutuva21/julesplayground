@@ -153,6 +153,8 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
   // Keep a ref to the latest runAnalysis so auto-run effects don't capture a
   // stale closure (runAnalysis is recreated when model/graphType change).
   const runAnalysisRef = useRef<() => Promise<void>>(async () => {});
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
 
   // Sync model-scoped caches and fallback graph type during render when the
   // parsed model or reaction-network availability changes (avoids cascading
@@ -185,6 +187,11 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
   // Run analysis (sends payload to BNG3 network_metrics via worker)
   const runAnalysis = useCallback(async () => {
     if (!model) return;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const runId = ++runGenerationRef.current;
+
     setIsLoading(true);
     setError(null);
     setWasmMissing(false);
@@ -196,9 +203,10 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
         try {
           const { text } = await bnglService.exportText(
             'reaction_network',
-            { outputFormat: 'json', description: 'BNG3 Reaction Network Graph' },
+            { outputFormat: 'json', signal: controller.signal, description: 'BNG3 Reaction Network Graph' },
             bnglText,
           );
+          if (controller.signal.aborted || runGenerationRef.current !== runId) return;
           const raw = JSON.parse(text) as {
             directed?: boolean;
             nodes?: Array<{ id: number; label?: string }>;
@@ -212,7 +220,9 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
               directed: raw.directed ?? true,
             };
           }
-        } catch {
+        } catch (exportErr: unknown) {
+          if (controller.signal.aborted || runGenerationRef.current !== runId) return;
+          if (exportErr instanceof DOMException && exportErr.name === 'AbortError') return;
           // Fall back below if BNG3 reaction_network export is unavailable
         }
       }
@@ -224,15 +234,20 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
           try {
             sourceModel = await bnglService.generateNetwork(sourceModel, {}, {
               timeoutMs: 120_000,
+              signal: controller.signal,
               description: 'Network expansion for Reaction graph',
             });
+            if (controller.signal.aborted || runGenerationRef.current !== runId) return;
             setExpandedReactionModel(sourceModel);
             setExpansionWarning(sourceModel.networkWarning ?? null);
           } catch (expandErr: unknown) {
+            if (controller.signal.aborted || runGenerationRef.current !== runId) return;
             const msg = expandErr instanceof Error ? expandErr.message : String(expandErr);
             throw new Error(`Network expansion failed: ${msg}`, { cause: expandErr });
           } finally {
-            setIsExpandingNetwork(false);
+            if (runGenerationRef.current === runId) {
+              setIsExpandingNetwork(false);
+            }
           }
         }
         payload = buildGraphPayload(sourceModel, graphType);
@@ -242,27 +257,47 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
       }
       const analysisResult = await bnglService.analyseNetwork(payload, {
         timeoutMs: 60_000,
+        signal: controller.signal,
         description: `BNG3 network analysis (${graphType})`,
       });
+      if (controller.signal.aborted || runGenerationRef.current !== runId) return;
       setCurrentPayload(payload);
       setResult(analysisResult);
       setCompletedModelSource(bnglText || null);
     } catch (err: unknown) {
+      if (controller.signal.aborted || runGenerationRef.current !== runId) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
     } finally {
-      setIsLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (runGenerationRef.current === runId) {
+        setIsLoading(false);
+      }
     }
   }, [bnglText, model, graphType, expandedReactionModel]);
 
   // Always keep the ref pointing at the latest version of runAnalysis.
   useEffect(() => { runAnalysisRef.current = runAnalysis; });
 
-  // Auto-run whenever the model or graph type changes (covers tab-open + type switch).
+  // Auto-run whenever the model or graph type changes (covers tab-open + type switch),
+  // and abort any in-flight request on switch or unmount.
   useEffect(() => {
-    if (!model) return;
-    runAnalysisRef.current();
-  }, [model, graphType]);  
+    if (!model) {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      return;
+    }
+    void runAnalysisRef.current();
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [model, graphType]);
 
   // Build Cytoscape instance when result arrives — matches ARGraphViewer pattern
   useEffect(() => {

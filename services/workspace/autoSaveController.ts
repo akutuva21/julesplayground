@@ -39,7 +39,7 @@ export class AutoSaveController {
   private readonly callbacks: AutoSaveCallbacks;
   private pending = new Map<string, PendingEntry>();
   private inFlight = new Map<string, Promise<void>>();
-  private queuedAfterFlight = new Map<string, string>();
+  private queuedAfterFlight = new Map<string, { content: string; force: boolean }>();
   private pausedForConflict = new Set<string>();
 
   constructor(callbacks: AutoSaveCallbacks, options?: { debounceMs?: number }) {
@@ -137,8 +137,9 @@ export class AutoSaveController {
 
   private async enqueueWrite(path: string, content: string, force: boolean): Promise<void> {
     if (this.inFlight.has(path)) {
-      // Coalesce: keep only the newest content to write right after the in-flight write completes.
-      this.queuedAfterFlight.set(path, content);
+      // Coalesce: keep only the newest content, preserving force=true if a forced overwrite was requested.
+      const prev = this.queuedAfterFlight.get(path);
+      this.queuedAfterFlight.set(path, { content, force: force || Boolean(prev?.force) });
       await this.inFlight.get(path);
       return;
     }
@@ -149,15 +150,23 @@ export class AutoSaveController {
 
       while (currentContent !== undefined) {
         await this.performSingleWrite(path, currentContent, currentForce);
+        const next = this.queuedAfterFlight.get(path);
         if (this.pausedForConflict.has(path)) {
+          if (next?.force) {
+            // An explicit forceOverwrite ("Keep Mine") arrived while the conflicting write was in flight.
+            this.pausedForConflict.delete(path);
+            this.queuedAfterFlight.delete(path);
+            currentContent = next.content;
+            currentForce = true;
+            continue;
+          }
           this.queuedAfterFlight.delete(path);
           break;
         }
-        const next = this.queuedAfterFlight.get(path);
         if (next !== undefined) {
           this.queuedAfterFlight.delete(path);
-          currentContent = next;
-          currentForce = false;
+          currentContent = next.content;
+          currentForce = next.force;
         } else {
           currentContent = undefined;
         }

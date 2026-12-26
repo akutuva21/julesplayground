@@ -237,3 +237,39 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
 - Type-check, suppression budget and dead-code ratchet passed. Changed-file ESLint found 0 errors. Workspace lint still reports 166 errors, all in files this PR does not touch.
 - Fast suite: 131 files, 1,162 tests passed.
 - Quick build and `build:verify` passed (103 chunks, 7 BNG3 WASM artifacts, 0 legacy).
+
+---
+
+## 2026-12-26
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-26` (base: `fix/daily-redteam-2026-12-25`, previous stacked PR: `#1217`; deduplicated against open PRs `#1215`–`#1223`)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-24 and 2026-12-25):
+  1. **Lane 3 — Interactive Analysis Panels & UI State** (`components/tabs/FluxAnalysisTab.tsx`, `components/tabs/NetworkAnalysisTab.tsx`, `components/tabs/ParameterScanTab.tsx`, `components/tabs/SteadyStateTab.tsx`, `components/tabs/FIMTab.tsx`, `components/tabs/SobolSensitivityTab.tsx`)
+  2. **Lane 4 — Analysis Services, Optimizers, Workspace Persistence & Tool-Init Contracts** (`services/analysis/optimization/projectedNM.ts`, `services/analysis/optimization/sbplx.ts`, `services/workspace/autoSaveController.ts`, `scripts/tool_init_safety_check.mjs`)
+- **Verified Fixes (4)**:
+  1. **Inverted log-barrier, collapsed upper-bound simplex, and abort bugs in `projectedNM`** (`services/analysis/optimization/projectedNM.ts`; regression test: `tests/services/projectedNMEdgeCases.spec.ts`):
+     - When `barrierStrength > 0`, exact boundary points (`distLo <= 0 || distHi <= 0`) skipped the barrier penalty (`0`) while all interior points paid a strictly positive penalty `-barrierStrength * (ln(distLo/range) + ln(distHi/range))`, actively pulling solutions onto the boundary instead of repelling them; now returns `Infinity` on bounds when a barrier is active.
+     - Starting at an upper bound (`x0[i] === ub[i]`) clamped `simplex[i + 1][i] + step` back onto `ub[i]`, collapsing the simplex and triggering immediate false convergence; now steps inward when the positive step is clipped by the upper bound.
+     - Zero-initialized `fVal` returned unevaluated `0` fitness on abort during initial simplex construction, and `shrink()` ignored `AbortSignal` while over-counting `nEval`; now fills `fVal` with `Infinity`, checks `signal?.aborted` during reflection/contraction/shrink, and returns exact evaluation counts.
+  2. **Missing generated species, duplicate reaction keys/chart collisions, and CRNT-coupled failure in `FluxAnalysisTab`** (`components/tabs/FluxAnalysisTab.tsx`; regression test: `tests/ui/FluxAnalysisTabRedteam.spec.tsx`):
+     - The Focus Species dropdown listed only seed species (`model.species`), omitting species generated during network expansion; now includes the deduplicated union of seed species, `results.expandedSpecies`, and reactants/products from the expanded reactions.
+     - Multiple concrete reactions expanded from the same rule share `rxn.name`, causing duplicate React keys (`key={f.reactionName}`) and Recharts Y-axis category collisions; now keys rows by index-scoped `reactionKey` and disambiguates duplicate rule labels (`Name (#1)`, `Name (#2)`).
+     - Passed an `AbortController` signal to `bnglService.analyze` / `getPreparedNetwork` (aborted on time-point/model switch or unmount) and decoupled optional `crnt` analysis so a CRNT error no longer discards valid integrated reaction fluxes.
+  3. **Stale async overwrite and missing cancellation in `NetworkAnalysisTab`** (`components/tabs/NetworkAnalysisTab.tsx`; regression test: `tests/ui/NetworkAnalysisTabRace.spec.tsx`):
+     - `runAnalysis` auto-ran on `[model, graphType]` changes without an `AbortController` or generation guard, letting slower prior `exportText`/`generateNetwork`/`analyseNetwork` calls overwrite `result`, `currentPayload`, `expandedReactionModel`, `error`, and loading state after switching graph types or models.
+     - Wired ref-tracked `AbortController` + `runGenerationRef` cancellation and stale-completion guards across all worker calls, model/graphType switches, and unmount.
+  4. **Silent loss of `forceOverwrite` ("Keep Mine") when queued behind an in-flight write in `AutoSaveController`** (`services/workspace/autoSaveController.ts`; regression test: `tests/workspace/autoSaveForceOverwrite.spec.ts`):
+     - `queuedAfterFlight` stored only a raw `string` and hardcoded `currentForce = false`, downgrading a queued `forceOverwrite` to a normal conflict-checked write and deleting it if the in-flight write triggered `pausedForConflict`.
+     - Stored `{ content, force }` entries in `queuedAfterFlight` so an explicit `forceOverwrite` clears conflict pause and completes after the in-flight write settles.
+- **Probed Clean**:
+  - `parameterScanWithBng3` 2D grid indexing (`grid[obs][yi][xi]` matches `(xValues[xi], yValues[yi])` against real BNG3 WASM).
+  - `npm run test:tool-init` live browser BNG3 runtime safety check (`ode`, `ssa`, `nf` all OK, 0 runtime console errors).
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors across all 8 modified/added `.ts`/`.tsx` files)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched)
+  - `npm run test:fast`: PASS (135/135 files, 1,171/1,171 tests)
+  - `npx vitest run --config vitest.full.config.ts tests/services/projectedNM.spec.ts tests/services/projectedNMEdgeCases.spec.ts`: PASS (2/2 files, 11/11 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
+
