@@ -81,19 +81,22 @@ export async function projectedNM(
     // Wrap the objective with a logarithmic barrier.
     const fBarrier = async (x: number[]): Promise<number> => {
         const xp = project(x);
-        let val = await f(xp);
         if (barrierStrength > 0) {
+            let barrierPenalty = 0;
             for (let i = 0; i < n; i++) {
                 const range = ub[i] - lb[i];
                 if (!isFinite(range) || range <= 0) continue;
                 const distLo = xp[i] - lb[i];
                 const distHi = ub[i] - xp[i];
-                if (distLo > 0 && distHi > 0) {
-                    val -= barrierStrength * (Math.log(distLo / range) + Math.log(distHi / range));
+                if (distLo <= 0 || distHi <= 0) {
+                    return Infinity;
                 }
+                barrierPenalty -= barrierStrength * (Math.log(distLo / range) + Math.log(distHi / range));
             }
+            const val = await f(xp);
+            return val + barrierPenalty;
         }
-        return val;
+        return await f(xp);
     };
 
     // Build initial simplex with projected vertices.
@@ -103,18 +106,26 @@ export async function projectedNM(
             ? opts.initialStep[i]
             : (opts.initialStep ?? (Math.abs(x0[i]) > 1e-10 ? 0.1 * Math.abs(x0[i]) : 0.1));
 
-        // Ensure step doesn't push us out of bounds.
+        // Ensure step stays in bounds and does not collapse onto simplex[0] when starting at a bound.
         const range = ub[i] - lb[i];
-        const step = isFinite(range) ? Math.min(rawStep, 0.4 * range) : rawStep;
-        simplex[i + 1][i] += step;
-        simplex[i + 1] = project(simplex[i + 1]);
+        const step = isFinite(range) ? Math.min(Math.abs(rawStep), 0.4 * range) : Math.abs(rawStep);
+        if (step === 0) continue;
+
+        const base = simplex[0][i];
+        const plusCandidate = Math.max(lb[i], Math.min(ub[i], base + step));
+        const minusCandidate = Math.max(lb[i], Math.min(ub[i], base - step));
+        if (Math.abs(plusCandidate - base) >= Math.abs(minusCandidate - base) && plusCandidate !== base) {
+            simplex[i + 1][i] = plusCandidate;
+        } else {
+            simplex[i + 1][i] = minusCandidate;
+        }
     }
 
     // Evaluate all initial vertices.
     let nEval = 0;
-    const fVal = new Float64Array(n + 1);
+    const fVal = new Float64Array(n + 1).fill(Infinity);
     for (let i = 0; i <= n; i++) {
-        if (signal?.aborted) return aborted(simplex, fVal, nEval);
+        if (signal?.aborted) return aborted(simplex, fVal, nEval, 0, project);
         fVal[i] = await fBarrier(simplex[i]);
         nEval++;
     }
@@ -126,7 +137,7 @@ export async function projectedNM(
     const xc = new Array<number>(n);
 
     while (nEval < maxEval) {
-        if (signal?.aborted) return aborted(simplex, fVal, nEval);
+        if (signal?.aborted) return aborted(simplex, fVal, nEval, iter, project);
 
         // Sort: index 0 = best, index n = worst.
         const order = Array.from({ length: n + 1 }, (_, i) => i).sort((a, b) => fVal[a] - fVal[b]);
@@ -168,6 +179,12 @@ export async function projectedNM(
         for (let j = 0; j < n; j++) xr[j] = centroid[j] + ALPHA * (centroid[j] - simplex[n][j]);
         const xrP = project([...xr]);
         const fr = await fBarrier(xrP); nEval++;
+        if (signal?.aborted) {
+            if (fr < fVal[n]) {
+                simplex[n] = xrP; fVal[n] = fr;
+            }
+            return aborted(simplex, fVal, nEval, iter, project);
+        }
 
         if (fr < fVal[0]) {
             // Expansion (projected).
@@ -190,7 +207,9 @@ export async function projectedNM(
                 if (fc <= fr) {
                     simplex[n] = xcP; fVal[n] = fc;
                 } else {
-                    await shrink(simplex, fVal, fBarrier, n, project); nEval += n;
+                    if (signal?.aborted) return aborted(simplex, fVal, nEval, iter, project);
+                    nEval += await shrink(simplex, fVal, fBarrier, n, project, signal);
+                    if (signal?.aborted) return aborted(simplex, fVal, nEval, iter, project);
                 }
             } else {
                 for (let j = 0; j < n; j++) xc[j] = centroid[j] - RHO * (centroid[j] - simplex[n][j]);
@@ -199,7 +218,9 @@ export async function projectedNM(
                 if (fc < fVal[n]) {
                     simplex[n] = xcP; fVal[n] = fc;
                 } else {
-                    await shrink(simplex, fVal, fBarrier, n, project); nEval += n;
+                    if (signal?.aborted) return aborted(simplex, fVal, nEval, iter, project);
+                    nEval += await shrink(simplex, fVal, fBarrier, n, project, signal);
+                    if (signal?.aborted) return aborted(simplex, fVal, nEval, iter, project);
                 }
             }
         }
@@ -240,15 +261,20 @@ function reorder(simplex: number[][], fVal: Float64Array, order: number[]) {
 async function shrink(
     simplex: number[][], fVal: Float64Array,
     f: (x: number[]) => Promise<number>, n: number,
-    project: (x: number[]) => number[]
-) {
+    project: (x: number[]) => number[],
+    signal?: AbortSignal
+): Promise<number> {
+    let evals = 0;
     for (let i = 1; i <= n; i++) {
+        if (signal?.aborted) break;
         for (let j = 0; j < n; j++) {
             simplex[i][j] = simplex[0][j] + SIGMA * (simplex[i][j] - simplex[0][j]);
         }
         simplex[i] = project(simplex[i]);
         fVal[i] = await f(simplex[i]);
+        evals++;
     }
+    return evals;
 }
 
 function maxParamChange(simplex: number[][], n: number): number {
@@ -262,11 +288,15 @@ function maxParamChange(simplex: number[][], n: number): number {
 }
 
 function aborted(
-    simplex: number[][], fVal: Float64Array, nEval: number
+    simplex: number[][], fVal: Float64Array, nEval: number,
+    iterations: number, project: (x: number[]) => number[]
 ): NelderMeadResult {
-    const best = Array.from(fVal).indexOf(Math.min(...fVal));
+    let best = 0;
+    for (let i = 1; i < fVal.length; i++) {
+        if (fVal[i] < fVal[best]) best = i;
+    }
     return {
-        x: [...simplex[best]], value: fVal[best], nEval,
-        iterations: 0, converged: false, stopReason: 'aborted'
+        x: project([...simplex[best]]), value: fVal[best], nEval,
+        iterations, converged: false, stopReason: 'aborted'
     };
 }
