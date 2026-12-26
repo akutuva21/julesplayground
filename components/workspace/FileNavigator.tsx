@@ -306,96 +306,102 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
       const isRenaming = renamingPath === node.path;
       const badge = !isDir ? getFileBadge(node.name) : null;
 
+      const entryIndicator = isDir ? (
+        <svg
+          className={`w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M9 18l6-6-6-6" />
+        </svg>
+      ) : (
+        <span
+          aria-hidden="true"
+          className={`px-1 py-0.5 rounded text-[9px] font-bold tracking-tight shrink-0 ${badge?.colorClass ?? ''}`}
+        >
+          {badge?.label}
+        </span>
+      );
+
       return (
         <div key={node.path}>
           <div
-            className={`group flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors cursor-pointer select-none ${
+            className={`group flex items-center gap-1 rounded px-2 py-1 text-xs transition-colors select-none ${
               isActive
                 ? 'bg-teal-50 dark:bg-teal-900/30 text-teal-800 dark:text-teal-200 font-semibold'
                 : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
             style={{ paddingLeft: `${8 + depth * 14}px` }}
-            onClick={() => {
-              if (isRenaming) return;
-              if (isDir) {
-                void onToggleDirectory(node.path);
-              } else {
-                void onOpenFile(node.path);
-              }
-            }}
           >
-            {isDir ? (
-              <svg
-                className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M9 18l6-6-6-6" />
-              </svg>
-            ) : (
-              <span
-                className={`px-1 py-0.5 rounded text-[9px] font-bold tracking-tight shrink-0 ${badge?.colorClass ?? ''}`}
-              >
-                {badge?.label}
-              </span>
-            )}
-
             {isRenaming ? (
-              <form onSubmit={handleSubmitRename} className="flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
-                <input
-                  autoFocus
-                  aria-label={`New name for ${node.name}`}
-                  aria-invalid={Boolean(renameError) || undefined}
-                  value={renameValue}
-                  onChange={(e) => {
-                    setRenameValue(e.target.value);
-                    if (renameError) setRenameError(null);
-                  }}
-                  onBlur={() => {
-                    setRenamingPath(null);
-                    setRenameError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
+              <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                {entryIndicator}
+                <form onSubmit={handleSubmitRename} className="flex-1 min-w-0">
+                  <input
+                    autoFocus
+                    aria-label={`New name for ${node.name}`}
+                    aria-invalid={Boolean(renameError) || undefined}
+                    value={renameValue}
+                    onChange={(e) => {
+                      setRenameValue(e.target.value);
+                      if (renameError) setRenameError(null);
+                    }}
+                    onBlur={() => {
                       setRenamingPath(null);
                       setRenameError(null);
-                    }
-                  }}
-                  className={`w-full rounded border bg-white dark:bg-slate-900 px-1.5 py-0.5 text-xs focus:outline-none ${
-                    renameError ? 'border-red-500' : 'border-teal-500'
-                  }`}
-                />
-                {renameError && (
-                  <p role="alert" className="mt-0.5 text-[10px] text-red-600 dark:text-red-400">
-                    {renameError}
-                  </p>
-                )}
-              </form>
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setRenamingPath(null);
+                        setRenameError(null);
+                      }
+                    }}
+                    className={`w-full rounded border bg-white dark:bg-slate-900 px-1.5 py-0.5 text-xs focus:outline-none ${
+                      renameError ? 'border-red-500' : 'border-teal-500'
+                    }`}
+                  />
+                  {renameError && (
+                    <p role="alert" className="mt-0.5 text-[10px] text-red-600 dark:text-red-400">
+                      {renameError}
+                    </p>
+                  )}
+                </form>
+              </div>
             ) : (
-              <span className="truncate flex-1" title={node.path}>
-                {node.name}
-              </span>
-            )}
-
-            {openTab?.saveState === 'dirty' && (
-              <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" title="Unsaved changes" />
-            )}
-            {openTab?.saveState === 'conflict' && (
-              <span className="text-[10px] font-bold text-rose-500 shrink-0" title="File conflict">
-                !
-              </span>
+              <button
+                type="button"
+                aria-expanded={isDir ? isExpanded : undefined}
+                aria-current={isActive ? 'page' : undefined}
+                title={node.path}
+                onClick={() => {
+                  if (isDir) {
+                    void onToggleDirectory(node.path);
+                  } else {
+                    void onOpenFile(node.path);
+                  }
+                }}
+                className="flex items-center gap-1.5 flex-1 min-w-0 text-left rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+              >
+                {entryIndicator}
+                <span className="truncate flex-1">{node.name}</span>
+                {openTab?.saveState === 'dirty' && (
+                  <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" title="Unsaved changes" />
+                )}
+                {openTab?.saveState === 'conflict' && (
+                  <span className="text-[10px] font-bold text-rose-500 shrink-0" title="File conflict">
+                    !
+                  </span>
+                )}
+              </button>
             )}
 
             {!snapshot.workspace?.readOnly && !isRenaming && (
-              <div
-                className="hidden group-hover:flex items-center gap-0.5 shrink-0"
-                onClick={(e) => e.stopPropagation()}
-              >
+              <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                 {isDir && (
                   <button
                     type="button"
@@ -551,7 +557,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
           onClick={onCloseSidebar}
           title="Hide Explorer (Cmd/Ctrl+B)"
           aria-label="Hide Explorer"
-          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          className="rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
         >
           <XIcon className="w-4 h-4" />
         </button>
@@ -698,8 +704,9 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                     <button
                       type="button"
                       title="Remove from recents"
+                      aria-label={`Remove ${entry.name} from recents`}
                       onClick={() => void onRemoveRecent(entry, entry.kind === 'opfs')}
-                      className="opacity-0 group-hover:opacity-100 rounded p-0.5 text-slate-400 hover:text-rose-500"
+                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 rounded p-0.5 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                     >
                       ✕
                     </button>
@@ -812,7 +819,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                     onClick={() => setFilterText('')}
                     aria-label="Clear file filter"
                     title="Clear file filter"
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 text-[10px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 text-[10px] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                   >
                     ✕
                   </button>
