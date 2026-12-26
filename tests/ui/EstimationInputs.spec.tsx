@@ -77,3 +77,21 @@ it('shows the PEtab bounds actually sent to the optimizer and preserves CSV draf
   fireEvent.click(screen.getByLabelText('Set import mode to CSV / GDAT'));
   expect(max()?.value).toBe('7');
 });
+
+it('locks measurement edits during a fit and unlocks them after cancellation', async () => {
+  analyze.mockImplementationOnce((_kind, _args, { signal }: { signal: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')));
+    }));
+  const input = screen.getByLabelText<HTMLTextAreaElement>('Experimental data CSV');
+  fireEvent.change(input, { target: { value: 'time,A\n0,10\n1,6' } });
+  run();
+  expect(input.matches(':disabled')).toBe(true);
+  for (const name of ['Clear', 'Auto-Generate', 'Set import mode to PEtab']) {
+    expect(screen.getByRole('button', { name }).matches(':disabled')).toBe(true);
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await screen.findByText(/Estimation cancelled/);
+  expect(input.matches(':disabled')).toBe(false);
+  expect(input.value).toBe('time,A\n0,10\n1,6');
+});

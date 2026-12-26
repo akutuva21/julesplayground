@@ -187,6 +187,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const [importMode, setImportMode] = useState<'csv' | 'petab'>('csv');
   const [petabText, setPetabText] = useState('');
   const [petabFiles, setPetabFiles] = useState<Partial<Record<PetabFileKey, { name: string; content: string }>>>({});
+  const [pendingUploads, setPendingUploads] = useState(0);
   const [fitInputData, setFitInputData] = useState<ExperimentalDataPoint[]>([]);
 
   // Estimation settings
@@ -395,7 +396,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const inputNames = importMode === 'csv' ? dataObsNames : petabPreview?.names ?? [];
   const unmatchedNames = inputNames.filter(name => !observableNames.includes(name));
   const hasObservableOverlap = inputNames.length > unmatchedNames.length;
-  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && estimationValidation.isValid && !isRunning;
+  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && estimationValidation.isValid && pendingUploads === 0 && !isRunning;
 
   const handlePetabFileUpload = async (
     key: PetabFileKey,
@@ -405,6 +406,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     if (!file) return;
     generationRef.current?.abort();
 
+    setPendingUploads(count => count + 1);
     try {
       const content = await file.text();
       setPetabFiles(prev => ({
@@ -414,6 +416,8 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(`Failed to read ${file.name}: ${message}`);
+    } finally {
+      setPendingUploads(count => count - 1);
     }
   };
 
@@ -959,6 +963,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           >
             {isRunning ? 'Running Estimation...' : 'Run Estimation'}
           </Button>
+          {pendingUploads > 0 && <p role="status">Reading PEtab files…</p>}
           {!isRunning && !hasDataInput && (
             <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-2" role="status">
               {importMode === 'csv'
@@ -989,7 +994,8 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           </p>
         )}
         {(!result || isRunning) && (
-          <Card className="p-4 space-y-4">
+          <fieldset disabled={isRunning} className="min-w-0 space-y-4 rounded-lg border border-stone-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+            {isRunning && <p role="status" className="text-xs">Cancel the fit to edit measurements.</p>}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                 Experimental Data Editor
@@ -1132,7 +1138,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 </>
               )}
             </div>
-          </Card>
+          </fieldset>
         )}
 
         {!result && !isRunning && !error && (
