@@ -356,3 +356,46 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
 - `npm run build:quick && npm run build:verify`: PASS (`TrajectoryExplorerTab` `34.60 kB` / `10.99 kB` gzip; `ParameterEstimationTab` `30.20 kB` / `8.95 kB` gzip; `index` `383.34 kB` / `119.35 kB` gzip; 0 Vite chunk-size warnings)
 - `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-26
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-26` stacked on `perf-ux/daily-opt-2026-12-25` (`bf819534`, PR `#1216`)
+- **Deduplication**: Avoided all files modified by open PRs `#1222`, `#1218`, `#1217`, and `#1215` (`components/tabs/ParameterEstimationTab.tsx`, `components/ComparisonPanel.tsx`, `components/EditorPanel.tsx`, `components/tabs/PKPDTab.tsx`, `components/tabs/TemporalAnalysisTab.tsx`, `components/tabs/VersionHistoryTab.tsx`, `components/ParameterPanel.tsx`, `components/SimulationControls.tsx`, `services/analysis/pkpd/PKTemplates.ts`, `services/historical/BehavioralBisection.ts`, `services/visualization/{buildRuleOverlays,compactRuleBuilder,speciesGraphUtils}.ts`, `src/utils/{formatBNGL,bnglManipulation}.ts`).
+
+### Chunk Splitting & Dependency Deduplication (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-25`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| `DesignerPanelContent-*.js` chunk (raw / gzip, Vite build) | 61.70 kB / 17.79 kB | 46.76 kB / 12.70 kB | **-14.94 kB (-24.2% raw) / -5.09 kB (-28.6% gzip)** |
+| Live Chromium JS transferred opening Designer Mode (5-round median) | 61,700 B | 46,768 B | **-14,932 B (-24.2%)** |
+| `JupyterExportTab-*.js` chunk (raw / gzip, Vite build) | 26.59 kB / 7.78 kB | 6.63 kB / 2.15 kB | **-19.96 kB (-75.1% raw) / -5.63 kB (-72.4% gzip)** |
+| Live Chromium JS transferred opening `Jupyter Export` tab (5-round median) | 52,770 B | 32,806 B | **-19,964 B (-37.8%)** |
+| `ProfileLikelihoodTab-*.js` chunk (raw / gzip, Vite build) | 32.65 kB / 11.42 kB | 21.14 kB / 7.17 kB | **-11.51 kB (-35.3% raw) / -4.25 kB (-37.2% gzip)** |
+| Live Chromium JS transferred opening `Profile Likelihood` tab (5-round median) | 432,146 B | 420,641 B | **-11,505 B (-2.7% incl. shared Recharts; -35.3% tab chunk)** |
+| Cold-load `DOMContentLoaded` / interactive (5-round interleaved median) | 39.56 ms / 81.06 ms | 38.47 ms / 78.40 ms | **-1.10 ms / -2.66 ms (parity)** |
+
+#### Changes
+1. **Reuse shared `MonacoEditor` in `DesignerPanelContent` and remove duplicate `@monaco-editor/react` (`components/MonacoEditor.tsx`, `components/DesignerPanelContent.tsx`, `package.json`, `package-lock.json`)**:
+   - Added optional `ariaLabel` prop to `MonacoEditor` and switched both read-only BNGL preview boxes in `DesignerPanelContent` from `@monaco-editor/react` to the already-bundled `MonacoEditor`, dropping `@monaco-editor/react`, `@monaco-editor/loader`, and `state-local` from the bundle and dependency graph while giving Designer Mode full BNGL Monarch highlighting and automatic light/dark `bngl-light`/`bngl-dark` theme sync.
+2. **Lazy-load `jupyterExport` in `JupyterExportTab` and JS `ProfileLikelihood` fallback in `ProfileLikelihoodTab` (`components/tabs/JupyterExportTab.tsx`, `components/tabs/ProfileLikelihoodTab.tsx`)**:
+   - Dynamically imported `src/utils/jupyterExport.ts` (`20.20 kB` raw / `5.86 kB` gzip) only when the user clicks Download Analysis Notebook instead of on tab open.
+   - Changed static `profileLikelihood` import to `import type` and dynamically imported `services/analysis/ProfileLikelihood.ts` (`11.87 kB` raw / `4.75 kB` gzip) only inside the async JS fallback path when BNG3 is unavailable.
+
+### Playwright UX, Keyboard & Dark-Mode SVG Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` post-run interactive views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| Dark-mode invisible/low-contrast SVG axis ticks & labels in `HeatmapChart` (2D Parameter Scan, `rgb(0,0,0)` on `#0f172a`), `BifurcationTab` (`rgb(51,65,85)` via `chartStyle.ts`), `NetworkAnalysisTab` (`rgb(102,102,102)`), `FIMTab` (`rgb(102,102,102)`), and `FluxAnalysisTab` | 10 reproduced view failures (`6–12` dark SVG text nodes per view) | **0** | Switched `CHART_TICK`/`CHART_AXIS_LABEL_STYLE` (`src/utils/chartStyle.ts`), `HeatmapChart`, `BifurcationTab`, `NetworkAnalysisTab`, `FIMTab`, and `FluxAnalysisTab` SVG axes to theme-aware `currentColor` inside `text-slate-700 dark:text-slate-200` containers. |
+| Low-contrast `text-slate-400`/`dark:text-slate-500` metadata & status text in `ParameterScanTab` BNG3 provenance badges, `VerificationTab` (`Not verified`), `NetworkAnalysisTab`, `HeatmapChart` tooltip hint, and collapsed `DesignerPanelContent` header | Present across 5 components | **Fixed** | Raised foreground classes to WCAG AA `text-slate-600 dark:text-slate-300`. |
+| Unfocusable `<div onClick>` file/directory rows, hover-only (`hidden group-hover:flex`) row actions, and concatenated `"BNGegfr.bngl"` badge text in `FileNavigator` | Unfocusable tree + hidden keyboard actions | **Fixed** | Replaced clickable row `<div>` with semantic non-nested `<button type="button">` (`aria-expanded`, `aria-current="page"`, `aria-hidden="true"` on decorative file-type badge), exposed row and recent-workspace actions on `group-focus-within`, and added descriptive `aria-label` on `Remove <name> from recents` (`components/workspace/FileNavigator.tsx`). |
+| Post-fix live Playwright + axe + dark-SVG interactive matrix (`light` & `dark` × `1440x900` & `1280x720`) | 10 dark-SVG view failures | **0 violations / 0 dark-SVG failures / 0 console errors / 0 overflow** | Verified live across post-simulation ResultsExportDialog, Designer Mode, Network Graph Analysis, Parameter Scan 1D & 2D Heatmap, FIM, Flux Analysis, Verification, Rule Cartoons, Bifurcation, and FileNavigator. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 16 modified `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `dependencies: 0 -> 0`, `exports: 126 -> 121`, `types: 144 -> 138`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`128/128` files, `1162/1162` tests, including `39/39` in `tests/ui/PerfUxAccessibility.spec.tsx` and `8/8` in `tests/ui/LiveAuditUXAndValidation20261223.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.8s`)
+- `npm run build:quick && npm run build:verify`: PASS (`108` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-25` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
