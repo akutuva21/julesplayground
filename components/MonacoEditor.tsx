@@ -12,6 +12,7 @@ interface MonacoEditorProps {
   theme?: 'light' | 'dark';
   readOnly?: boolean;
   borderless?: boolean;
+  ariaLabel?: string;
   markers?: EditorMarker[];
   selection?: {
     startLineNumber: number;
@@ -72,6 +73,7 @@ export const MonacoEditor: React.FC<MonacoEditorProps> = ({
   theme = 'light',
   readOnly = false,
   borderless = false,
+  ariaLabel = 'Code editor',
   markers = [],
   selection,
   lastResized,
@@ -503,7 +505,7 @@ return (
   <div
     ref={editorRef}
     className={`w-full h-full ${borderless ? '' : 'border border-stone-300 dark:border-slate-700 rounded-md'}`}
-    aria-label="Code editor"
+    aria-label={ariaLabel}
   />
 );
 };

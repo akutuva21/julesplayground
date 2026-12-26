@@ -37,11 +37,17 @@ vi.mock('../../components/ContactMapViewer', () => ({
   ContactMapViewer: () => <div data-testid="contact-map-viewer-stub" />,
 }));
 
-vi.mock('@monaco-editor/react', () => ({
-  default: ({ theme }: { theme?: string }) => (
-    <div data-testid="monaco-editor-stub" data-theme={theme ?? ''} />
-  ),
-}));
+vi.mock('../../components/MonacoEditor', () => {
+  const MockMonacoEditor = ({ language, readOnly, ariaLabel }: { language?: string; readOnly?: boolean; ariaLabel?: string }) => (
+    <div
+      data-testid="monaco-editor-stub"
+      data-language={language ?? ''}
+      data-readonly={String(Boolean(readOnly))}
+      aria-label={ariaLabel ?? 'Code editor'}
+    />
+  );
+  return { default: MockMonacoEditor, MonacoEditor: MockMonacoEditor };
+});
 
 const sampleModel: BNGLModel = {
   name: 'test_a11y_model',
@@ -463,7 +469,9 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     );
 
     const monacoStub = await within(container).findByTestId('monaco-editor-stub');
-    expect(monacoStub.getAttribute('data-theme')).toBe('bngl-designer-dark');
+    expect(monacoStub.getAttribute('data-language')).toBe('bngl');
+    expect(monacoStub.getAttribute('data-readonly')).toBe('true');
+    expect(monacoStub.getAttribute('aria-label')).toBe('Generated BNGL code');
 
     // Switch to INDRA NLP tab and verify Generated BNGL line count contrast + INDRA Guide focus trap
     const indraTab = within(container).getByRole('tab', { name: 'INDRA NLP' });

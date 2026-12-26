@@ -20,15 +20,16 @@ vi.mock('../../hooks/useTheme', () => ({
   useTheme: () => ['light', vi.fn()] as const,
 }));
 
-vi.mock('@monaco-editor/react', () => ({
-  default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
+vi.mock('../../components/MonacoEditor', () => {
+  const MockMonacoEditor = ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
     <textarea
       aria-label="Mock Designer Editor"
       value={value ?? ''}
       onChange={(e) => onChange?.(e.target.value)}
     />
-  ),
-}));
+  );
+  return { default: MockMonacoEditor, MonacoEditor: MockMonacoEditor };
+});
 
 import { DesignerPanelContent } from '../../components/DesignerPanelContent';
 import {

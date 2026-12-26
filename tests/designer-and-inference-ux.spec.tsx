@@ -9,9 +9,10 @@ import {
 } from '../components/DesignerPanelContent';
 import { ProfileLikelihoodTab } from '../components/tabs/ProfileLikelihoodTab';
 
-vi.mock('@monaco-editor/react', () => ({
-  default: ({ value }: { value?: string }) => <pre data-testid="mock-monaco">{value}</pre>,
-}));
+vi.mock('../components/MonacoEditor', () => {
+  const MockMonacoEditor = ({ value }: { value?: string }) => <pre data-testid="mock-monaco">{value}</pre>;
+  return { default: MockMonacoEditor, MonacoEditor: MockMonacoEditor };
+});
 
 const SIMPLE_XY_MODEL = `begin model
 begin parameters

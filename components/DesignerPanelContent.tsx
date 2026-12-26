@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import Editor, { type BeforeMount } from '@monaco-editor/react';
+import { MonacoEditor } from './MonacoEditor';
 import { BioParser } from '../services/grammar/parser';
 import { BNGLGenerator } from '../services/grammar/generator';
 import { Button } from './ui/Button';
@@ -8,19 +8,7 @@ import { Card } from './ui/Card';
 import type { INDRADBQueryParams, ReviewableStatement } from '../services/indra';
 import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
 
-const DESIGNER_DARK_THEME = 'bngl-designer-dark';
-
-const defineDesignerDarkTheme: BeforeMount = (monaco) => {
-  monaco.editor.defineTheme(DESIGNER_DARK_THEME, {
-    base: 'vs-dark',
-    inherit: true,
-    rules: [
-      // #608b4e on #1e1e1e in default vs-dark is 4.2:1 (below WCAG AA 4.5:1); #86c166 is 8.3:1.
-      { token: 'comment', foreground: '86C166' },
-    ],
-    colors: {},
-  });
-};
+const NOOP = () => {};
 
 const LazyCheatsheetModal = lazy(() =>
   import('./CheatsheetModal').then((module) => ({ default: module.CheatsheetModal })),
@@ -392,7 +380,7 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
           className="mt-4 mb-auto flex items-center gap-3 whitespace-nowrap pointer-events-none"
           style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
         >
-          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 dark:text-slate-300">Designer</span>
+          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-600 dark:text-slate-300">Designer</span>
         </div>
 
         <div className="mt-auto flex flex-col items-center gap-5 pb-4">
@@ -600,26 +588,15 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Generated BNGL Code</h3>
                 <span className="text-xs text-slate-600 dark:text-slate-300">{previewLineCount(lastGeneratedCode || null)}</span>
               </div>
-              <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-slate-200 shadow-sm dark:border-slate-700" aria-label="Generated BNGL code">
-                <Editor
-                  height="100%"
-                  defaultLanguage="bngl"
+              <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-slate-200 shadow-sm dark:border-slate-700">
+                <MonacoEditor
                   value={lastGeneratedCode || '# BNGL code will appear here as you type...'}
-                  theme={DESIGNER_DARK_THEME}
-                  beforeMount={defineDesignerDarkTheme}
-                  options={{
-                    readOnly: true,
-                    minimap: { enabled: false },
-                    scrollBeyondLastLine: false,
-                    fontSize: 12,
-                    fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-                    lineNumbers: 'on',
-                    renderLineHighlight: 'none',
-                    overviewRulerLanes: 0,
-                    hideCursorInOverviewRuler: true,
-                    domReadOnly: true,
-                    readOnlyMessage: { value: 'Generated from natural language. Edit above to change.' },
-                  }}
+                  onChange={NOOP}
+                  language="bngl"
+                  readOnly
+                  borderless
+                  modelUri="designer-local-bngl-preview"
+                  ariaLabel="Generated BNGL code"
                 />
               </div>
             </div>
@@ -836,26 +813,16 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
                   Sync and Visualize
                 </Button>
               </div>
-              <div className="overflow-hidden rounded-md border border-slate-200 shadow-sm dark:border-slate-700" aria-label="Generated BNGL code">
+              <div className="overflow-hidden rounded-md border border-slate-200 shadow-sm dark:border-slate-700">
                 <div className="h-64 min-h-[16rem]">
-                  <Editor
-                    height="100%"
-                    defaultLanguage="bngl"
+                  <MonacoEditor
                     value={assembledBNGL || '# Assembled BNGL will appear here after statement review.'}
-                    theme={DESIGNER_DARK_THEME}
-                    beforeMount={defineDesignerDarkTheme}
-                    options={{
-                      readOnly: true,
-                      minimap: { enabled: false },
-                      scrollBeyondLastLine: false,
-                      fontSize: 12,
-                      fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-                      lineNumbers: 'on',
-                      renderLineHighlight: 'none',
-                      overviewRulerLanes: 0,
-                      hideCursorInOverviewRuler: true,
-                      domReadOnly: true,
-                    }}
+                    onChange={NOOP}
+                    language="bngl"
+                    readOnly
+                    borderless
+                    modelUri="designer-indra-bngl-preview"
+                    ariaLabel="Generated BNGL code"
                   />
                 </div>
               </div>
