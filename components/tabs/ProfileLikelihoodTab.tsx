@@ -7,7 +7,7 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { useTheme } from '../../hooks/useTheme';
-import { profileLikelihood, type ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
+import type { ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { checkBounds, parameterRange, validateFit } from '../../services/analysis/fitDiagnostics';
@@ -281,6 +281,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         ? { method: 'ode' as const, t_start: timePoints[0], t_end: timePoints[1], n_steps: 1 }
         : { method: 'ode' as const, t_start: timePoints[0], t_end: timePoints[timePoints.length - 1], sample_times: timePoints };
 
+      const { profileLikelihood } = await import('../../services/analysis/ProfileLikelihood');
       const profile = await profileLikelihood({
         simulate: (overrides) => bnglService.runActions(source, {
           mode: 'one_phase',
