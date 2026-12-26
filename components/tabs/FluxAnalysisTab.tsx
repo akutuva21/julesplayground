@@ -21,7 +21,9 @@ interface FluxAnalysisTabProps {
 }
 
 interface FluxData {
+  reactionKey: string;
   reactionName: string;
+  chartLabel: string;
   rate: string;
   rateConstant: number;
   reactants: string[];
@@ -87,25 +89,33 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     }
     const expandedReactions = results.expandedReactions;
     let cancelled = false;
+    const controller = new AbortController();
     const parameterOverrides = bnglService.getParameterOverridesForSource?.(source);
     const fluxSteps = Math.max(10, Math.min(selectedTimeIndex, 500));
     const fluxPromise = selectedTime > 0
-      ? bnglService.analyze('flux', {
-          bnglSource: source,
-          ...(parameterOverrides ? { parameterOverrides } : {}),
-          analysisOptions: { t_end: selectedTime, n_steps: fluxSteps },
-        })
+      ? bnglService.analyze(
+          'flux',
+          {
+            bnglSource: source,
+            ...(parameterOverrides ? { parameterOverrides } : {}),
+            analysisOptions: { t_end: selectedTime, n_steps: fluxSteps },
+          },
+          { signal: controller.signal },
+        )
       : Promise.resolve({
           result: {
             integratedReactionFlux: new Array(expandedReactions.length).fill(0),
           },
         });
+    const crntPromise = bnglService
+      .analyze('crnt', { bnglSource: source }, { signal: controller.signal })
+      .catch(() => null);
     void Promise.all([
-      bnglService.analyze('crnt', { bnglSource: source }),
+      crntPromise,
       fluxPromise,
     ]).then(async ([crntRes, fluxRes]) => {
-      if (cancelled) return;
-      setBng3Crnt(crntRes.result as unknown as typeof bng3Crnt);
+      if (cancelled || controller.signal.aborted) return;
+      setBng3Crnt(crntRes ? (crntRes.result as unknown as typeof bng3Crnt) : null);
       const fluxes = (fluxRes.result as { integratedReactionFlux?: number[] })?.integratedReactionFlux;
       if (!Array.isArray(fluxes) || !fluxes.length || !fluxes.every(Number.isFinite)) {
         throw new Error('The solver returned incomplete reaction fluxes.');
@@ -114,9 +124,10 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
       let reactions = expandedReactions;
       if (fluxes.length > reactions.length) {
         const prepared = await bnglService.getPreparedNetwork(parameterOverrides, {
+          signal: controller.signal,
           description: 'Load expanded reactions for flux analysis',
         });
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         reactions = prepared.reactions;
       }
       if (reactions.length !== fluxes.length) {
@@ -124,7 +135,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
       }
       setOutcome({ request, fluxes, reactions });
     }).catch((error: unknown) => {
-      if (!cancelled) {
+      if (!cancelled && !controller.signal.aborted) {
         setBng3Crnt(null);
         const message = error instanceof Error ? error.message : String(error);
         setOutcome({ request, error: message || 'No diagnostic was returned.' });
@@ -132,6 +143,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [available, request]);
 
@@ -145,16 +157,39 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
 
   const speciesNames = useMemo(() => {
     if (!model) return [];
-    return model.species.map((s) => s.name);
-  }, [model]);
+    const seen = new Set<string>();
+    const names: string[] = [];
+    const addSpecies = (name?: string) => {
+      if (!name || name === '0' || seen.has(name)) return;
+      seen.add(name);
+      names.push(name);
+    };
+    for (const s of model.species) addSpecies(s.name);
+    for (const s of results?.expandedSpecies ?? []) addSpecies(s.name);
+    for (const rxn of fetchedReactions ?? results?.expandedReactions ?? []) {
+      for (const r of rxn.reactants ?? []) addSpecies(r);
+      for (const p of rxn.products ?? []) addSpecies(p);
+    }
+    return names;
+  }, [fetchedReactions, model, results?.expandedReactions, results?.expandedSpecies]);
 
   const fluxData = useMemo<FluxData[]>(() => {
     if (!bng3IntegratedFlux || !fetchedReactions) return [];
+    const nameTotals = new Map<string, number>();
+    for (let i = 0; i < bng3IntegratedFlux.length; i++) {
+      const baseName = fetchedReactions[i]?.name ?? `R${i + 1}`;
+      nameTotals.set(baseName, (nameTotals.get(baseName) ?? 0) + 1);
+    }
+    const nameSeen = new Map<string, number>();
     return bng3IntegratedFlux
       .map((fluxVal, index): FluxData => {
         const rxn = fetchedReactions[index];
         const reactants = rxn?.reactants ?? [];
         const products = rxn?.products ?? [];
+        const baseName = rxn?.name ?? `R${index + 1}`;
+        const occurrence = (nameSeen.get(baseName) ?? 0) + 1;
+        nameSeen.set(baseName, occurrence);
+        const chartLabel = (nameTotals.get(baseName) ?? 0) > 1 ? `${baseName} (#${occurrence})` : baseName;
         let direction: 'production' | 'consumption' | 'neutral' = 'neutral';
         if (selectedSpecies) {
           // Expanded reactions repeat a species for each stoichiometric copy.
@@ -164,7 +199,9 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
           else if (net > 0) direction = 'production';
         }
         return {
-          reactionName: rxn?.name ?? `R${index + 1}`,
+          reactionKey: `${index}:${baseName}`,
+          reactionName: baseName,
+          chartLabel,
           rate: rxn?.rate ?? '',
           rateConstant: rxn?.rateConstant ?? 0,
           reactants,
@@ -182,7 +219,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
 
   const chartData = useMemo(() => {
     return topFluxes.map((f) => ({
-      name: f.reactionName,
+      name: f.chartLabel,
       flux: f.flux,
       direction: f.direction,
       tooltip: `${f.reactants.join(' + ')} → ${f.products.join(' + ')}`,
@@ -440,10 +477,10 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
               <tbody>
                 {topFluxes.map((f, i) => (
                   <tr
-                    key={f.reactionName}
+                    key={f.reactionKey}
                     className={`border-b border-slate-100 dark:border-slate-800 ${i % 2 === 0 ? 'bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50' : ''}`}
                   >
-                    <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">{f.reactionName}</td>
+                    <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">{f.chartLabel}</td>
                     <td className="py-2 px-3 text-slate-600 dark:text-slate-400">
                       {f.reactants.join(' + ')} → {f.products.join(' + ')}
                     </td>
