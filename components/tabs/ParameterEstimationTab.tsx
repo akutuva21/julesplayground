@@ -135,7 +135,10 @@ interface EstimationResult {
   bestPredictions: Map<string, number[]>;
   nominalValues: number[];
   algorithm: FitAlgorithm;
-  settings: Record<string, unknown>;
+  settings: Record<string, unknown> & {
+    requestedEvaluations: number;
+    bounds: Array<{ name: string; initial: number; min: number; max: number }>;
+  };
 }
 
 // Default data for testing - uses typical BNGL observable names
@@ -187,6 +190,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const [importMode, setImportMode] = useState<'csv' | 'petab'>('csv');
   const [petabText, setPetabText] = useState('');
   const [petabFiles, setPetabFiles] = useState<Partial<Record<PetabFileKey, { name: string; content: string }>>>({});
+  const [pendingUploads, setPendingUploads] = useState(0);
   const [fitInputData, setFitInputData] = useState<ExperimentalDataPoint[]>([]);
 
   // Estimation settings
@@ -348,16 +352,19 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const parsed = hasRequiredPetabFiles
         ? parsePEtab(buildPetabFileMap())
         : parsePEtabCombined(petabText);
-      const observableCount = Object.keys(parsed.measurements[0]?.values ?? {}).length;
+      const names = Array.from(new Set(parsed.measurements.flatMap(point => Object.keys(point.values))));
       return {
+        problem: parsed,
         timePoints: parsed.measurements.length,
-        observableCount,
-        error: null as string | null,
+        names,
+        error: parsed.measurements.length === 0 ? 'No measurements were parsed.'
+          : parsed.paramBounds.length === 0 ? 'No estimated parameters found (estimate=1).' : null,
       };
     } catch (err) {
       return {
+        problem: null,
         timePoints: 0,
-        observableCount: 0,
+        names: [],
         error: err instanceof Error ? err.message : String(err),
       };
     }
@@ -389,8 +396,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   );
 
   const hasDataInput = importMode === 'csv' ? parsedData.length > 0 : (hasRequiredPetabFiles || petabText.trim().length > 0);
-  const hasObservableOverlap = importMode === 'csv' ? sharedObsNames.length > 0 : true;
-  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && estimationValidation.isValid && !isRunning;
+  const inputNames = importMode === 'csv' ? dataObsNames : petabPreview?.names ?? [];
+  const unmatchedNames = inputNames.filter(name => !observableNames.includes(name));
+  const hasObservableOverlap = inputNames.length > unmatchedNames.length;
+  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && estimationValidation.isValid && pendingUploads === 0 && !isRunning;
 
   const handlePetabFileUpload = async (
     key: PetabFileKey,
@@ -400,6 +409,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     if (!file) return;
     generationRef.current?.abort();
 
+    setPendingUploads(count => count + 1);
     try {
       const content = await file.text();
       setPetabFiles(prev => ({
@@ -409,6 +419,8 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(`Failed to read ${file.name}: ${message}`);
+    } finally {
+      setPendingUploads(count => count - 1);
     }
   };
 
@@ -553,37 +565,14 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       }));
 
       if (importMode === 'petab') {
-        try {
-          const petab = hasRequiredPetabFiles
-            ? parsePEtab(buildPetabFileMap())
-            : parsePEtabCombined(petabText);
-
-          if (petab.warnings.length > 0) {
-            console.warn('[PEtab]', petab.warnings.join('; '));
-          }
-
-          if (petab.measurements.length === 0) {
-            setError('PEtab parse error: no measurements were parsed.');
-            return;
-          }
-          if (petab.paramBounds.length === 0) {
-            setError('PEtab parse error: no estimated parameters found (estimate=1).');
-            return;
-          }
-
-          if (petab.parameters.some(p => !p.estimate && model.parameters[p.parameterId] !== p.nominalValue)) {
-            throw new Error('Fixed PEtab parameters must match the loaded model.');
-          }
-          effectiveData = petab.measurements;
-          effectiveParamBounds = petab.paramBounds;
-          const petabParamNames = petab.paramBounds.map((p) => p.name);
-          setSelectedParams(petabParamNames);
-          syncPriorsForParams(petabParamNames);
-        } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : String(err);
-          setError(`PEtab parse error: ${message}`);
-          return;
+        const petab = petabPreview?.problem;
+        if (!petab) throw new Error('Provide valid PEtab input.');
+        if (petab.warnings.length > 0) console.warn('[PEtab]', petab.warnings.join('; '));
+        if (petab.parameters.some(p => !p.estimate && model.parameters[p.parameterId] !== p.nominalValue)) {
+          throw new Error('Fixed PEtab parameters must match the loaded model.');
         }
+        effectiveData = petab.measurements;
+        effectiveParamBounds = petab.paramBounds;
       }
 
       checkBounds(effectiveParamBounds);
@@ -656,7 +645,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const bestPredictions = new Map(bng3ObsNames.map(name => [name, bestSim.data.map(row => row[name])]));
       const sse = bng3Fit.bestCost;
       if (isMountedRef.current && !controller.signal.aborted) {
-        setFitInputData(effectiveData);
+        // Keep the exported measurements aligned with the optimizer's dense matrix.
+        setFitInputData(timePoints.map((time, i) => ({
+          time,
+          values: Object.fromEntries(bng3ObsNames.map((name, j) => [name, obsMatrix[i][j]])),
+        })));
         setCompletedModelSource(source);
         setResult({
           parameters: paramNames,
@@ -668,7 +661,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           bestPredictions,
           nominalValues,
           algorithm,
-          settings: { inputFormat: importMode, bounds: effectiveParamBounds, parameterOverrides, optimizer, observableNames: bng3ObsNames },
+          settings: {
+            inputFormat: importMode, bounds: effectiveParamBounds, parameterOverrides,
+            optimizer, requestedEvaluations: maxEval, observableNames: bng3ObsNames,
+          },
         });
         const initialVisible = new Set<string>();
         bng3ObsNames.forEach((obs) => {
@@ -798,6 +794,19 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     });
   }, [completedModelSource, fitComparisonData, fitComparisonSeries, fitInputData, result, visibleFitSeries]);
 
+  const settingsChanged = result && (
+    !estimationValidation.isValid ||
+    result.algorithm !== algorithm ||
+    result.settings.requestedEvaluations !== Number(nIterations) ||
+    (importMode === 'csv' && (
+      result.settings.bounds.length !== priors.length ||
+      result.settings.bounds.some(({ name, initial, min, max }, i) => {
+        const prior = priors[i];
+        return prior.name !== name || prior.mean !== initial || prior.min !== min || prior.max !== max;
+      })
+    ))
+  );
+
   if (!model) {
     return <EmptyState title="No Model Loaded" description="Parse a model to perform parameter estimation." />;
   }
@@ -806,101 +815,120 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     <div className="flex flex-col @[900px]:flex-row gap-6 h-full min-h-0 overflow-y-auto @[900px]:overflow-hidden">
       {/* Sidebar - Configuration */}
       <div className="w-full @[900px]:w-80 flex-shrink-0 space-y-4 @[900px]:overflow-y-auto @[900px]:pr-2">
-        <Card className="p-4 space-y-4">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-            1. Select Parameters
-          </h3>
-          <div className="space-y-1 max-h-48 overflow-y-auto">
-            {parameterNames.map(name => (
-              <label key={name} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-800 p-1 rounded transition-colors text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={selectedParams.includes(name)}
-                  onChange={() => handleParamToggle(name)}
-                  className="rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500"
-                />
-                <span className="truncate flex-1 font-mono text-xs" title={name}>{name}</span>
-                <span className="text-[10px] bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 px-1 rounded">
-                  {formatValue(model.parameters[name])}
-                </span>
-              </label>
-            ))}
-          </div>
-          {selectedParams.length === 0 && (
-            <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-              ⚠️ At least one parameter must be selected.
-            </p>
-          )}
-        </Card>
-
-        {selectedParams.length > 0 && (
-          <Card className="p-4 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-              2. Parameter Bounds
-            </h3>
-            <div className="space-y-4 max-h-64 overflow-y-auto pr-2">
-              {priors.map(prior => {
-                const draft = priorDrafts[prior.name] ?? {
-                  mean: String(prior.mean),
-                  min: String(prior.min),
-                  max: String(prior.max),
-                };
-                const pErr = estimationValidation.priorErrors[prior.name];
-                return (
-                <div key={prior.name} className="space-y-2 p-2 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded-md border border-slate-100 dark:border-slate-700">
-                  <div className="text-xs font-bold font-mono text-teal-700 dark:text-teal-400 truncate" title={prior.name}>
-                    {prior.name}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label htmlFor={`pe-mean-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Nominal</label>
-                      <Input
-                        id={`pe-mean-${prior.name}`}
-                        type="number"
-                        step="any"
-                        value={draft.mean}
-                        aria-invalid={Boolean(pErr?.mean)}
-                        onChange={e => updatePriorDraft(prior.name, 'mean', e.target.value)}
-                        className="h-7 text-xs px-1.5"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label htmlFor={`pe-min-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Min</label>
-                      <Input
-                        id={`pe-min-${prior.name}`}
-                        type="number"
-                        step="any"
-                        value={draft.min}
-                        aria-invalid={Boolean(pErr?.min)}
-                        onChange={e => updatePriorDraft(prior.name, 'min', e.target.value)}
-                        className="h-7 text-xs px-1.5"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor={`pe-max-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Max</label>
-                      <Input
-                        id={`pe-max-${prior.name}`}
-                        type="number"
-                        step="any"
-                        value={draft.max}
-                        aria-invalid={Boolean(pErr?.max)}
-                        onChange={e => updatePriorDraft(prior.name, 'max', e.target.value)}
-                        className="h-7 text-xs px-1.5"
-                      />
-                    </div>
-                  </div>
-                </div>
-                );
-              })}
-            </div>
+        {petabPreview ? (
+          <Card className="space-y-2 p-4 text-xs text-slate-700 dark:text-slate-300">
+            <h3 className="font-bold">PEtab parameters and bounds</h3>
+            <p>PEtab sets the estimated parameters, nominal values and bounds. Edit the parameters table to change them.</p>
+            <ul className="space-y-1 break-words font-mono">
+              {petabPreview.problem?.paramBounds.map(({ name, initial, min, max }) => (
+                <li key={name}>{name}: {initial} ({min} – {max})</li>
+              ))}
+            </ul>
           </Card>
+        ) : (
+          <>
+            {importMode === 'petab' && (
+              <p className="text-xs text-slate-700 dark:text-slate-300">
+                These settings apply to Auto-Generate. Imported PEtab data supplies its own parameters and bounds.
+              </p>
+            )}
+            <Card className="p-4 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                1. Select Parameters
+              </h3>
+              <div className="space-y-1 max-h-48 overflow-y-auto">
+                {parameterNames.map(name => (
+                  <label key={name} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-800 p-1 rounded transition-colors text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={selectedParams.includes(name)}
+                      onChange={() => handleParamToggle(name)}
+                      className="rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span className="truncate flex-1 font-mono text-xs" title={name}>{name}</span>
+                    <span className="text-[10px] bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 px-1 rounded">
+                      {formatValue(model.parameters[name])}
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {selectedParams.length === 0 && (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                  ⚠️ At least one parameter must be selected.
+                </p>
+              )}
+            </Card>
+
+            {selectedParams.length > 0 && (
+              <Card className="p-4 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                  2. Parameter Bounds
+                </h3>
+                <div className="space-y-4 max-h-64 overflow-y-auto pr-2">
+                  {priors.map(prior => {
+                    const draft = priorDrafts[prior.name] ?? {
+                      mean: String(prior.mean),
+                      min: String(prior.min),
+                      max: String(prior.max),
+                    };
+                    const pErr = estimationValidation.priorErrors[prior.name];
+                    return (
+                    <div key={prior.name} className="space-y-2 p-2 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded-md border border-slate-100 dark:border-slate-700">
+                      <div className="text-xs font-bold font-mono text-teal-700 dark:text-teal-400 truncate" title={prior.name}>
+                        {prior.name}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label htmlFor={`pe-mean-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Nominal</label>
+                          <Input
+                            id={`pe-mean-${prior.name}`}
+                            type="number"
+                            step="any"
+                            value={draft.mean}
+                            aria-invalid={Boolean(pErr?.mean)}
+                            onChange={e => updatePriorDraft(prior.name, 'mean', e.target.value)}
+                            className="h-7 text-xs px-1.5"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label htmlFor={`pe-min-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Min</label>
+                          <Input
+                            id={`pe-min-${prior.name}`}
+                            type="number"
+                            step="any"
+                            value={draft.min}
+                            aria-invalid={Boolean(pErr?.min)}
+                            onChange={e => updatePriorDraft(prior.name, 'min', e.target.value)}
+                            className="h-7 text-xs px-1.5"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor={`pe-max-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Max</label>
+                          <Input
+                            id={`pe-max-${prior.name}`}
+                            type="number"
+                            step="any"
+                            value={draft.max}
+                            aria-invalid={Boolean(pErr?.max)}
+                            onChange={e => updatePriorDraft(prior.name, 'max', e.target.value)}
+                            className="h-7 text-xs px-1.5"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            )}
+          </>
         )}
 
         <Card className="p-4 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-            3. Estimation Settings
+            {petabPreview ? 'Estimation Settings' : '3. Estimation Settings'}
           </h3>
           <div className="space-y-3">
             <div className="space-y-1">
@@ -954,6 +982,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           >
             {isRunning ? 'Running Estimation...' : 'Run Estimation'}
           </Button>
+          {pendingUploads > 0 && <p role="status">Reading PEtab files…</p>}
           {!isRunning && !hasDataInput && (
             <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-2" role="status">
               {importMode === 'csv'
@@ -961,7 +990,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 : 'Paste or upload PEtab parameter and measurement files above to enable estimation.'}
             </p>
           )}
-          {!isRunning && importMode === 'csv' && parsedData.length > 0 && sharedObsNames.length === 0 && (
+          {!isRunning && hasDataInput && inputNames.length > 0 && !hasObservableOverlap && (
             <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-2 font-medium" role="alert">
               ⚠️ Cannot run: The experimental data has no observables that match the current model. Check the column names!
             </p>
@@ -978,8 +1007,14 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 space-y-6 @[900px]:overflow-y-auto">
         {/* Experimental Data Editor - show when not results or as collapsible */}
+        {hasObservableOverlap && unmatchedNames.length > 0 && (
+          <p role="alert" className="break-words text-xs text-amber-800 dark:text-amber-300">
+            Unmatched observables excluded from fitting and the measurement export: {unmatchedNames.join(', ')}.
+          </p>
+        )}
         {(!result || isRunning) && (
-          <Card className="p-4 space-y-4">
+          <fieldset disabled={isRunning} className="min-w-0 space-y-4 rounded-lg border border-stone-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+            {isRunning && <p role="status" className="text-xs">Cancel the fit to edit measurements.</p>}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                 Experimental Data Editor
@@ -1114,7 +1149,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                     {petabPreview?.error
                       ? `Parse error: ${petabPreview.error}`
                       : petabPreview
-                        ? `${petabPreview.timePoints} TP | ${petabPreview.observableCount} Obs`
+                        ? `${petabPreview.timePoints} TP | ${petabPreview.names.length} Obs`
                         : Object.values(petabFiles).filter(Boolean).length > 0
                           ? `${Object.values(petabFiles).filter(Boolean).length} file(s) loaded`
                           : 'Parsed at run time'}
@@ -1122,7 +1157,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 </>
               )}
             </div>
-          </Card>
+          </fieldset>
         )}
 
         {!result && !isRunning && !error && (
@@ -1169,6 +1204,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 </Button>
               </div>
             </div>
+            {settingsChanged && (
+              <p role="status" className="text-sm text-amber-800 dark:text-amber-300">
+                Settings changed. The chart, estimates and export still show the previous fit. Run estimation again to apply your changes.
+              </p>
+            )}
             {/* Summary Metrics */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Card className="p-4 border-l-4 border-teal-500 relative overflow-hidden">
@@ -1193,6 +1233,13 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 <div className="text-2xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
                   {result.evaluations}
                 </div>
+                {result.evaluations > result.settings.requestedEvaluations ? (
+                  <p role="alert" className="text-xs text-amber-800 dark:text-amber-300">
+                    The optimizer exceeded the requested budget of {result.settings.requestedEvaluations} evaluations.
+                  </p>
+                ) : (
+                  <p className="text-xs">Requested budget: {result.settings.requestedEvaluations}</p>
+                )}
                 <div className="text-[10px] text-indigo-600 font-medium mt-1">{result.algorithm} · {result.convergence ? 'Converged' : 'Did not converge'}</div>
               </Card>
             </div>

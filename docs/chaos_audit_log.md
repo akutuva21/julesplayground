@@ -286,3 +286,31 @@ Open Configure simulation options on the shared model. Select each method, fill 
 **Open, medium.** Import the GDAT above, select Nelder–Mead, set Evaluation budget to 50 and run. The display reported 51 objective evaluations, RMSE 1.16e-7 and “Did not converge”. The app passes max_evaluations = 50 to BNG3. The previously logged discrepancy remains.
 
 **Verification.** The main trace recorded zero page errors or failed requests. Four syntax diagnostics and one worker error followed deliberate corruption. Five brief selector timeouts probed optional textareas. All 26 simulation control tests passed, including 20 new cases. Type-check, 1,173 fast tests, 933 full safe tests, quick build, dist verification (103 JS chunks, seven WASM artifacts), Chromium BNG3 smoke, suppression and dead-code budgets passed. Changed-file ESLint had zero errors and four existing warnings. Repository ESLint reported 167 errors outside the changed files. Full Knip listed existing debt.
+
+## 2026-12-25 · What measurements did my fit actually use?
+
+Seed `2026-12-25-f56da07f35f5069d998d` (New York date plus 80 random bits). Python Random chose a blank editor and shuffled the six groups below. Chromium ran the Vite production preview at 1440 × 900 with local catalog fixtures. Base was #1215 at `50b576f8`. Checked the descriptions of #1215–1218 for duplicate fixes.
+
+### Journey in drawn order
+
+1. **Solvers.** Cleared Monaco, then loaded the Dec 23 binding/catalysis example with A0 = 100, B0 = 80, kf = 0.1, kr = 0.05, kcat = 0.2 and FreeA, BoundAB, PhosA. Simulated through 40 over 80 steps. ODE, SSA, WASM NFsim, PLA, PSA and Auto each drew three curves. Switched to Network during reruns. At A0 = 5,000,000 and B0 = 4,000,000, edited kf to 0.98 during SSA. Cancel showed “Simulation cancelled.” Undo/redo restored 0.1 then 0.98. Rapid ODE reruns recovered three curves.
+2. **Persistence.** Saved SnapOne and SnapTwo, restored kf = 0.1 and verified a shared kf = 0.42 in a second page and after full reload. Exported and re-imported BNGL (612 bytes) and SBML (4,304 bytes) with Run enabled. Downloaded NET, ODE and chart GDAT. Follow-up history diff alpha01 → beta88 showed kf 0.1 → 0.88 and PhosA_NEW → PhosA.
+3. **Editor.** Moving a slider changed source and plot. Direct Run after typing kf = 5 changed the curve, and renaming PhosA updated the legend. Corrupt syntax produced markers on lines 4, 4, 7 and 10, disabled Run and cleared the plot. Restored valid source, opened Designer and renamed the model.
+4. **Visualizations.** Drag zoom showed times 2–34. Hiding one series took three curves to two. Toggled log scale, opened Cytoscape Contact Map, Regulatory, Rules, Influence and Analysis, and inspected Rule Cartoons. Reaction analysis reported four nodes and five edges. Rotated and zoomed Model Explorer, switched 3D/2D, confirmed 426 models and selected trajectory #45 in the ensemble UMAP.
+5. **Initialization.** `npm run test:tool-init` passed ODE, SSA and NFsim. No MCP conformance script in this checkout.
+6. **Analysis.** Re-imported GDAT into Parameter Estimation (81 times, three matches), ran Nelder–Mead and tried Auto-Generate. Ran 1D Scan, steady state, local sensitivity/FIM, bifurcation continuation, What-If comparison (seven curves) and temporal firing. Switching to the X/Y model cleared the scan and old labels. Inspected Sobol, profile likelihood, ABC-SMC, flux, verification, PK/PD and Jupyter controls.
+
+At 1024 × 680, Time Courses and Network with Explorer closed/open had no detected overflow. Toggled dark mode. The main trace had no page errors or failed requests. Five console errors matched the deliberate syntax corruption. Five 200 ms selector timeouts checked for optional textareas.
+
+### Targeted Playwright reproductions and rebuilt preview
+
+Use the model above in Parameter Estimation. A read-only Worker message observer captured the actual requests. Each case failed its focused Vitest check on the original behavior.
+
+| Severity | Reproduction and evidence | Replay |
+|---|---|---|
+| High | Paste CSV headed `time,FreeA,PhosTypo` with rows `0,100,99`, `1,90,100`, `2,80,111`. Run Nelder–Mead at 50 and export Full result. Preview said “1 Matching Obs”. The worker used only FreeA but `data/experimental-data.csv` labeled both columns as used. | `0ac9a8ee` named the excluded column. The ZIP contained only time and FreeA with values 100, 90, 80. |
+| High | Paste combined PEtab with kf estimated on a linear scale, nominal 0.12 and bounds 0.04–0.17. Use FreeA = 100, 80, 70 at 0, 1, 2. Set sidebar kf Max to 0.105. Run stayed enabled and sent 0.17, with three sidebar parameters selected but only kf fitted. | `7ca26e0f` replaced the inactive controls with “kf: 0.12 (0.04 – 0.17)” matching the worker. CSV drafts remain separate. |
+| High | Fit FreeA = 100, 90, 80 at 0, 1, 2 with Differential Evolution and 5000 evaluations. During fitting paste 222, 111, 70 instead. On completion the editor vanished. Change only budget to 50 and run again. The second request silently used 222, 111, 70. | `1178460c` locked measurements until completion or cancellation. Both requests used 100, 90, 80. |
+| Medium | Fit the exported GDAT at 50 with Nelder–Mead. The result said 51 evaluations, RMSE 1.16e-7, “Did not converge”. Change budget to 500, kf Max to 0.25 and algorithm to Differential Evolution. The old chart and export remained without a warning. | `e4dfd96c` flagged the previous fit and preserved the requested budget of 50 in the export. **Upstream limitation** — BNG3 still reports 51 evaluations for this request. The app now explicitly reports the overrun. |
+
+**Local checks.** All 17 focused tests, 1,177 fast tests, 933 full safe tests, Chromium WASM smoke, type-check, changed-file ESLint, suppression and dead-code budgets, quick build and dist verification passed (103 JS chunks, seven BNG3 artifacts). Workspace ESLint reported 167 errors outside changed files. Full Knip reported existing unused code. No budgets or existing tests changed.
