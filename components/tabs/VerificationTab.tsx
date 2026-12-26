@@ -488,7 +488,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                                     {result.passed ? 'Passed' : 'Failed'}
                                                 </div>
                                             ) : (
-                                                <span className="text-xs text-slate-400">Not verified</span>
+                                                <span className="text-xs text-slate-600 dark:text-slate-300">Not verified</span>
                                             )}
                                         </td>
                                         <td className="p-2 text-center">

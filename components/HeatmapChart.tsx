@@ -208,7 +208,7 @@ export const HeatmapChart: React.FC<HeatmapChartProps> = ({
       }}
     >
       <div className="w-fit mx-auto">
-        <svg width={svgWidth} height={svgHeight} role="img" aria-label="Heatmap">
+        <svg width={svgWidth} height={svgHeight} role="img" aria-label="Heatmap" className="text-slate-700 dark:text-slate-200">
           <g transform={`translate(${leftMargin}, ${topMargin})`}>
           {data.map((d, i) => {
             const cx = xIndex.get(d.x) ?? -1;
@@ -236,23 +236,23 @@ export const HeatmapChart: React.FC<HeatmapChartProps> = ({
 
           {/* x ticks */}
           {xs.map((xVal, j) => (
-            <text key={`x-tick-${j}`} x={j * cell + cell / 2} y={-6} fontSize={10} textAnchor="middle">
+            <text key={`x-tick-${j}`} x={j * cell + cell / 2} y={-6} fontSize={10} textAnchor="middle" fill="currentColor">
               {xVal}
             </text>
           ))}
 
           {/* y ticks */}
           {ys.map((yVal, i) => (
-            <text key={`y-tick-${i}`} x={-8} y={i * cell + cell / 2} fontSize={10} textAnchor="end" dominantBaseline="middle">
+            <text key={`y-tick-${i}`} x={-8} y={i * cell + cell / 2} fontSize={10} textAnchor="end" dominantBaseline="middle" fill="currentColor">
               {yVal}
             </text>
           ))}
 
           {/* Axis labels */}
-          <text x={plotWidth / 2} y={plotHeight + 30} fontSize={12} textAnchor="middle">
+          <text x={plotWidth / 2} y={plotHeight + 30} fontSize={12} textAnchor="middle" fill="currentColor">
             {xAxisLabel}
           </text>
-          <text x={-60} y={plotHeight / 2} fontSize={12} textAnchor="middle" transform={`rotate(-90 -60 ${plotHeight / 2})`}>
+          <text x={-60} y={plotHeight / 2} fontSize={12} textAnchor="middle" fill="currentColor" transform={`rotate(-90 -60 ${plotHeight / 2})`}>
             {yAxisLabel}
           </text>
 
@@ -276,7 +276,7 @@ export const HeatmapChart: React.FC<HeatmapChartProps> = ({
           <div className="text-slate-600 dark:text-slate-300">
             {yAxisLabel}: {tooltip.y}
           </div>
-          <div className="mt-1 text-[10px] text-slate-400">
+          <div className="mt-1 text-[10px] text-slate-600 dark:text-slate-300">
             {tooltip.pinned ? 'Pinned (click cell to unpin, click empty area to clear)' : 'Click cell to pin'}
           </div>
         </div>

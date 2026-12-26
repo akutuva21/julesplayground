@@ -6,8 +6,8 @@
 export const CHART_GRID = {
   strokeDasharray: '2 4',
   vertical: false,
-  stroke: '#cbd5e1',
-  strokeOpacity: 0.45,
+  stroke: '#94a3b8',
+  strokeOpacity: 0.35,
 } as const;
 
 export const CHART_AXIS_LINE = {
@@ -20,13 +20,13 @@ export const CHART_TICK_LINE = {
 } as const;
 
 export const CHART_TICK = {
-  fill: '#334155',
+  fill: 'currentColor',
   fontSize: 12,
   fontWeight: 500,
 } as const;
 
 export const CHART_AXIS_LABEL_STYLE = {
-  fill: '#0f172a',
+  fill: 'currentColor',
   fontSize: 13,
   fontWeight: 700,
 } as const;

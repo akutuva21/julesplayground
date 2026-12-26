@@ -393,32 +393,34 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
             </div>
           )}
 
-          <ResponsiveContainer width="100%" height={Math.max(300, chartData.length * 30)}>
-            <BarChart
-              data={chartData}
-              layout="vertical"
-              margin={{ top: 5, right: 20, left: 80, bottom: 5 }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(128, 128, 128, 0.3)" horizontal={false} />
-              <XAxis type="number" tickFormatter={(v) => v.toExponential(1)} />
-              <YAxis type="category" dataKey="name" width={70} />
-              <Tooltip
-                formatter={(value) => (typeof value === 'number' ? value.toExponential(3) : String(value ?? ''))}
-                labelFormatter={(label, payload) => {
-                  if (payload && payload[0]) {
-                    return payload[0].payload.tooltip;
-                  }
-                  return label;
-                }}
-              />
-              <Legend />
-              <Bar dataKey="flux" name="Flux">
-                {chartData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={getBarColor(entry.direction)} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+          <div className="text-slate-700 dark:text-slate-200">
+            <ResponsiveContainer width="100%" height={Math.max(300, chartData.length * 30)}>
+              <BarChart
+                data={chartData}
+                layout="vertical"
+                margin={{ top: 5, right: 20, left: 80, bottom: 5 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(128, 128, 128, 0.3)" horizontal={false} />
+                <XAxis type="number" stroke="currentColor" tick={{ fontSize: 11, fill: 'currentColor' }} tickFormatter={(v) => v.toExponential(1)} />
+                <YAxis type="category" dataKey="name" width={70} stroke="currentColor" tick={{ fontSize: 11, fill: 'currentColor' }} />
+                <Tooltip
+                  formatter={(value) => (typeof value === 'number' ? value.toExponential(3) : String(value ?? ''))}
+                  labelFormatter={(label, payload) => {
+                    if (payload && payload[0]) {
+                      return payload[0].payload.tooltip;
+                    }
+                    return label;
+                  }}
+                />
+                <Legend />
+                <Bar dataKey="flux" name="Flux">
+                  {chartData.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={getBarColor(entry.direction)} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </Card>
       )}
 
