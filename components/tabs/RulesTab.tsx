@@ -1,5 +1,5 @@
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BNGLModel, SimulationResults } from '../../types';
 import { ResultsChart } from '../ResultsChart';
 import { buildRegulatoryInsights } from '../../services/visualization/regulatoryInsights';
@@ -28,17 +28,25 @@ const getRuleLabel = (rule: { name?: string }, index: number): string => {
 
 export const RulesTab: React.FC<RulesTabProps> = ({ model, results, selectedRuleId, onSelectRule, simulationMethod }) => {
   const [selectedAtomId, setSelectedAtomId] = useState<string | null>(null);
-  const [overlaySpecies, setOverlaySpecies] = useState<Set<string>>(new Set());
-  const [highlightedSeries, setHighlightedSeries] = useState<string[]>([]);
+  const [overlaySpecies, setOverlaySpecies] = useState<Set<string>>(() =>
+    results ? new Set(results.headers.filter((header) => header !== 'time')) : new Set(),
+  );
+  const [prevResults, setPrevResults] = useState<SimulationResults | null>(results);
+
+  if (results !== prevResults) {
+    setPrevResults(results);
+    setOverlaySpecies(
+      results ? new Set(results.headers.filter((header) => header !== 'time')) : new Set(),
+    );
+  }
 
   const insights = useMemo(() => buildRegulatoryInsights(model), [model]);
+  const reactionRules = useMemo(() => model?.reactionRules ?? [], [model]);
 
   const ruleClassifications = useMemo(() => {
-    const currentModel = model;
-    if (!currentModel) {
+    if (!model) {
       return {} as Record<string, RuleChangeSummary>;
     }
-    const reactionRules = currentModel.reactionRules ?? [];
     return reactionRules.reduce((acc, rule, index) => {
       const ruleId = getRuleId(rule, index);
       const ruleName = getRuleLabel(rule, index);
@@ -49,85 +57,57 @@ export const RulesTab: React.FC<RulesTabProps> = ({ model, results, selectedRule
       }
       return acc;
     }, {} as Record<string, RuleChangeSummary>);
-  }, [model]);
+  }, [model, reactionRules]);
 
-  useEffect(() => {
-    if (!insights || !selectedRuleId) {
-      setSelectedAtomId(null);
-      return;
+  const effectiveRuleId = useMemo(() => {
+    if (reactionRules.length === 0) return null;
+    if (selectedRuleId && reactionRules.some((r, i) => getRuleId(r, i) === selectedRuleId)) {
+      return selectedRuleId;
     }
+    return getRuleId(reactionRules[0], 0);
+  }, [reactionRules, selectedRuleId]);
 
-    const impact = insights.ruleImpacts[selectedRuleId];
-    if (!impact) {
-      setSelectedAtomId(null);
-      return;
-    }
-
+  const effectiveAtomId = useMemo(() => {
+    if (!insights || !effectiveRuleId) return null;
+    const impact = insights.ruleImpacts[effectiveRuleId];
+    if (!impact) return null;
     const priority = [...impact.produces, ...impact.modifies, ...impact.consumes];
-    if (priority.length === 0) {
-      setSelectedAtomId(null);
-      return;
+    if (priority.length === 0) return null;
+    if (selectedAtomId && priority.includes(selectedAtomId)) {
+      return selectedAtomId;
     }
-
-    setSelectedAtomId((current) => {
-      if (current && priority.includes(current)) {
-        return current;
-      }
-      return priority[0];
-    });
-  }, [insights, selectedRuleId]);
-
-  useEffect(() => {
-    if (!results) {
-      setOverlaySpecies(new Set());
-      setHighlightedSeries([]);
-      return;
-    }
-
-    const initial = new Set(results.headers.filter((header) => header !== 'time'));
-    setOverlaySpecies(initial);
-  }, [results]);
+    return priority[0];
+  }, [insights, effectiveRuleId, selectedAtomId]);
 
   const atomObservables = useMemo(() => {
-    if (!insights || !selectedAtomId) {
+    if (!insights || !effectiveAtomId) {
       return [] as string[];
     }
-    return insights.atomToObservables[selectedAtomId] ?? [];
-  }, [insights, selectedAtomId]);
+    return insights.atomToObservables[effectiveAtomId] ?? [];
+  }, [insights, effectiveAtomId]);
 
-  const observablesKey = atomObservables.join('|');
+  const highlightedSeries = useMemo(
+    () => (results ? atomObservables : []),
+    [results, atomObservables],
+  );
 
-  useEffect(() => {
-    if (!results) {
-      setHighlightedSeries([]);
-      return;
-    }
-
-    setHighlightedSeries(atomObservables);
-    if (atomObservables.length === 0) {
-      return;
-    }
-
-    setOverlaySpecies((prev) => {
-      const next = new Set(prev);
-      atomObservables.forEach((observable) => {
-        if (results.headers.includes(observable)) {
-          next.add(observable);
-        }
-      });
-      const sanitized = new Set(Array.from(next).filter((name) => name !== 'time' && results.headers.includes(name)));
-      const unchanged = sanitized.size === prev.size && Array.from(sanitized).every((name) => prev.has(name));
-      return unchanged ? prev : sanitized;
+  const effectiveOverlaySpecies = useMemo(() => {
+    if (!results) return new Set<string>();
+    const valid = new Set(Array.from(overlaySpecies).filter((name) => name !== 'time' && results.headers.includes(name)));
+    atomObservables.forEach((observable) => {
+      if (results.headers.includes(observable)) {
+        valid.add(observable);
+      }
     });
-  }, [observablesKey, results]);
+    return valid;
+  }, [results, overlaySpecies, atomObservables]);
 
-  const selectedRuleImpact = selectedRuleId && insights ? insights.ruleImpacts[selectedRuleId] : null;
-  const selectedRuleClassification = selectedRuleId ? ruleClassifications[selectedRuleId] : null;
-  const reactionRules = model?.reactionRules ?? [];
-  const selectedRuleComment = selectedRuleId && model ? reactionRules.find((r, i) => getRuleId(r, i) === selectedRuleId)?.comment : null;
-  const selectedAtomMeta = selectedAtomId && insights ? insights.atomMetadata[selectedAtomId] : null;
-  const atomSpecies = selectedAtomId && insights ? insights.atomToSpecies[selectedAtomId] ?? [] : [];
-  const atomUsage = selectedAtomId && insights ? insights.atomRuleUsage[selectedAtomId] : undefined;
+  const selectedRuleImpact = effectiveRuleId && insights ? insights.ruleImpacts[effectiveRuleId] : null;
+  const selectedRuleClassification = effectiveRuleId ? ruleClassifications[effectiveRuleId] : null;
+  const selectedRuleComment = effectiveRuleId && model ? reactionRules.find((r, i) => getRuleId(r, i) === effectiveRuleId)?.comment : null;
+  const selectedAtomMeta = effectiveAtomId && insights ? insights.atomMetadata[effectiveAtomId] : null;
+  const atomSpecies = effectiveAtomId && insights ? insights.atomToSpecies[effectiveAtomId] ?? [] : [];
+  const atomUsage = effectiveAtomId && insights ? insights.atomRuleUsage[effectiveAtomId] : undefined;
 
   if (!model) {
     return <div className="text-slate-500 dark:text-slate-400">Parse a model to inspect rules.</div>;
@@ -146,7 +126,7 @@ export const RulesTab: React.FC<RulesTabProps> = ({ model, results, selectedRule
             key={atom}
             type="button"
             onClick={() => setSelectedAtomId(atom)}
-            className={`rounded-full border px-3 py-1 text-xs transition-colors ${selectedAtomId === atom
+            className={`rounded-full border px-3 py-1 text-xs transition-colors ${effectiveAtomId === atom
               ? `${accent} border-transparent text-white`
               : 'border-slate-200 dark:border-slate-700 bg-white text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:border-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
               }`}
@@ -168,7 +148,7 @@ export const RulesTab: React.FC<RulesTabProps> = ({ model, results, selectedRule
         </label>
         <select
           id="rules-select"
-          value={selectedRuleId || ''}
+          value={effectiveRuleId || ''}
           onChange={(e) => onSelectRule?.(e.target.value)}
           className="flex-1 max-w-md px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
         >
@@ -186,10 +166,10 @@ export const RulesTab: React.FC<RulesTabProps> = ({ model, results, selectedRule
             );
           })}
         </select>
-        {selectedRuleId && (
+        {effectiveRuleId && (
           <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
             {(() => {
-              const rule = reactionRules.find((r, i) => getRuleId(r, i) === selectedRuleId);
+              const rule = reactionRules.find((r, i) => getRuleId(r, i) === effectiveRuleId);
               if (!rule) return '';
               return rule.reactionString || `${rule.reactants.join(' + ')} → ${rule.products.join(' + ')}`;
             })()}
@@ -282,7 +262,7 @@ export const RulesTab: React.FC<RulesTabProps> = ({ model, results, selectedRule
               results={results}
               model={model}
               isNFsim={simulationMethod === 'nf'}
-              visibleSpecies={overlaySpecies}
+              visibleSpecies={effectiveOverlaySpecies}
               onVisibleSpeciesChange={setOverlaySpecies}
               highlightedSeries={highlightedSeries}
             />

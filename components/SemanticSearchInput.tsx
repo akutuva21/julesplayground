@@ -31,6 +31,7 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
   });
   const [error, setError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
 
   // Preload embedding model on mount
   useEffect(() => {
@@ -44,9 +45,24 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
     return () => clearTimeout(timer);
   }, [isModelLoading]);
 
+  // Cancel any pending debounce timer or in-flight search on unmount
+  useEffect(() => {
+    return () => {
+      requestIdRef.current += 1;
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+      }
+    };
+  }, []);
+
   const performSearch = useCallback(async (searchQuery: string) => {
+    const requestId = ++requestIdRef.current;
+
     if (!searchQuery.trim()) {
+      setIsSearching(false);
+      setError(null);
       onResults([]);
+      onSearchEnd();
       return;
     }
 
@@ -56,14 +72,18 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
 
     try {
       const results = await semanticSearch(searchQuery, 20);
+      if (requestIdRef.current !== requestId) return;
       onResults(results);
     } catch (err) {
+      if (requestIdRef.current !== requestId) return;
       console.error('Semantic search failed:', err);
       setError('Search unavailable. Try a keyword search instead.');
       onResults([]);
     } finally {
-      setIsSearching(false);
-      onSearchEnd();
+      if (requestIdRef.current === requestId) {
+        setIsSearching(false);
+        onSearchEnd();
+      }
     }
   }, [onResults, onSearchStart, onSearchEnd]);
 
@@ -72,34 +92,46 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
     setQuery(newQuery);
     onQueryChange?.(newQuery);
 
-    // Debounce search
+    // Debounce search and invalidate any earlier in-flight request
     if (debounceRef.current) {
       clearTimeout(debounceRef.current);
     }
 
+    if (!newQuery.trim()) {
+      requestIdRef.current += 1;
+      setIsSearching(false);
+      setError(null);
+      onResults([]);
+      onSearchEnd();
+      return;
+    }
+
     debounceRef.current = setTimeout(() => {
-      performSearch(newQuery);
+      void performSearch(newQuery);
     }, 300);
-  }, [performSearch, onQueryChange]);
+  }, [performSearch, onQueryChange, onResults, onSearchEnd]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       if (debounceRef.current) {
         clearTimeout(debounceRef.current);
       }
-      performSearch(query);
+      void performSearch(query);
     }
   }, [query, performSearch]);
 
   const handleClear = useCallback(() => {
+    requestIdRef.current += 1;
     setQuery('');
+    setIsSearching(false);
     setError(null);
     onQueryChange?.('');
     onResults([]);
+    onSearchEnd();
     if (debounceRef.current) {
       clearTimeout(debounceRef.current);
     }
-  }, [onResults, onQueryChange]);
+  }, [onResults, onQueryChange, onSearchEnd]);
 
   return (
     <div className="relative">

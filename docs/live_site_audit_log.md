@@ -291,3 +291,43 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 - **[LOW / Live Deploy Lag]** The Explorer-open clipping on `Auto-Generate` in `Parameter Estimation` / `ABC-SMC` / `Profile Likelihood` and Designer Mode empty-reset still appeared on live GitHub Pages during the audit, but were already fixed on `origin/main` in PR `#1214` (2026-12-24).
 - **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
 - **[LOW / Upstream BNG3 WASM]** Upstream BNG3 WASM logs ANTLR `<EOF>` stderr to `console.error` during routine parsing; `0` uncaught `pageerror`s occurred.
+
+---
+
+## 2026-12-26
+
+- **Live target:** `https://ruleworld.github.io/bngplayground/`
+- **Local verification base:** `fix/live-audit-2026-12-25` (`3d67cc5e`, PR `#1218`), deduplicated against open PRs `#1215`, `#1216`, `#1217`, `#1218`, `#1222`, `#1223`, `#1224`.
+- **Random models tested (entropy seed `2026-12-26-858363`):**
+  1. `AB` (default starter ODE model; tested empty editor, broken rule `A(b) + B(a) -> ??? BROKEN`, weird rename `My Clueless Model / #1?`, all 6 exports BNGL/SBML/SED-ML/OMEX/NET/ODE, Options negative `T End`, Parameter Sliders, Custom Expressions, and all 18 Analysis tabs).
+  2. `Kocieniewski 2012` (ODE published MAPK cascade).
+  3. `NFsim Hybrid Particle Field` (NFsim stochastic model; inspected `current-view.csv`, 52 lines, `t = 0..10`).
+  4. `Compartment Nested Transport` (compartmental ODE model; inspected `current-view.csv`, 202 lines, `t = 0..50`).
+  5. `Barua 2012` (`FceRI` model via keyword filter).
+  6. Synthetic 0-observable decay model (`A() -> 0 k`) to test empty-observable beginner workflows.
+- **Controls & tabs audited (`1280x800` normal + Explorer-open cramped check):**
+  - **Header & Editor:** Code / Designer Mode, Explorer toggle, inline rename (blank + special chars), Share modal, Syntax Guide, About, Contact Us, light/dark theme toggle, Models gallery (semantic + keyword search + gibberish), Export (BNGL/SBML/SED-ML/OMEX/NET/ODE), Parse, Run, Options popover, Parameter Sliders.
+  - **Time Courses & Network:** Zoom/Reset View, X/Y linear-log scales, Legend/Search, Custom Expressions (`Math` + `BNGL Pattern`), Export ZIP (`current-view.csv` + `manifest.json`), Network (`Contact Map`, `Regulatory`, `Rules`, `Influence`, `Analysis`).
+  - **All 18 Analysis dropdown tabs:** Parameter Scan (1D/2D + `Start > End` + `Steps = 0` + Log + `t_end < 0`), Local Sensitivity (FIM), Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory, Trajectory Explorer (5-trajectory ensemble + ZIP export with `embedding.csv` + `manifest.json` + mid-run Cancel check), Flux Analysis, Rule Cartoons, What-If Compare, Verification (blank/gibberish/`Initial(...)`/negative tolerance), Model Explorer, Jupyter Export (`.ipynb`), Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Created Browser Project (`RoundTrip26`), verified `RoundTrip26.zip` export (`AB.bngl`), closed project, and verified Recent Projects listing.
+
+### Findings Fixed in This PR
+
+1. **[HIGH / Beginner UX & Search Correctness] Models Gallery top search bar (`SemanticSearchInput` + `ExampleGalleryModal`) fails to filter models while AI embeddings load/debounce, can load unrelated models, and lacks stale-response cancellation**
+   - **Repro:** Open `Models`, type `"Kocieniewski"` or `"xyzzy_not_a_real_model_999"` in the top `Semantic search` input -> while `semanticSearch` is debouncing or downloading embeddings, `semanticResults` stays `null`, leaving all `138` unfiltered `Published Models` (`Mitra 2019` first) rendered underneath; clicking the first `Load Model` button loads an unrelated model. Clearing or changing the query while an earlier `semanticSearch` promise is in flight lets stale results overwrite the cleared/new search.
+   - **Fix:** Added a monotonic `requestIdRef` cancellation guard and unmount cleanup in `components/SemanticSearchInput.tsx`; extracted `filterGalleryModels` in `components/ExampleGalleryModal.tsx` to immediately filter via keyword matching (exact/prefix hits ranked first) as soon as the primary search query is non-empty, merge deduplicated semantic hits above `MIN_SEMANTIC_SIMILARITY_SCORE` once ready, hide redundant category tabs/second keyword box during active search, and surface live searching/empty status with `"Clear & browse categories"`.
+2. **[HIGH / Scientific Correctness & Beginner UX] Time Courses `Custom Expressions` (`ExpressionInputPanel`) corrupts comparison formulas (`>=`, `<=`, `==`, `!=`), permits silent observable overwrites, and falsely rejects valid `1 / (A - B)` expressions**
+   - **Repro:** Open `Time Courses -> Custom Expressions`, enter `Name = "HighA"` and formula `A >= 50` -> `expression.includes('=')` splits on `>=`, silently creating a constant series named `"A >"` with formula `50`. Entering `Name = "A"` with `A + B` is accepted with zero warning, colliding with real observable `A`. Entering valid `1 / (A - B)` fails with `"Invalid math expression"` because validation probes every variable at `1.0` (`1 - 1 = 0`).
+   - **Fix:** Added `parseCustomExpressionLine` in `components/ExpressionInputPanel.tsx` using a standalone assignment match (`=(?!=)`) that never splits comparison operators; rejected names colliding with `'time'`, existing `observableNames`, or existing custom expressions with clear `role="alert"` messages; probed math formulas with distinct positive non-integer values across two probe sets; added loading/disabled feedback on `"Load species trajectories"` and cleared stale errors on mode/name edits.
+3. **[HIGH / Beginner UX & Validation] `SobolSensitivityTab` leaves `Start Analysis` enabled on 0-observable models, omits disabled tooltips/inline alerts when parameters are cleared, and gives no stale-settings warning**
+   - **Repro:** In `Analysis -> Global Sensitivity (Sobol)`, click `Clear` -> sidebar `📊 Start Analysis` disables with `title={null}` and zero inline guidance. Parse a model with 0 observables (`A() -> 0 k`) -> `Focus Observable` has 0 options yet both `Start Analysis` buttons stay enabled until clicking throws an error. Changing `Focus Observable` or `Base Samples (N)` after a run displays the previous observable's chart with no dirty-settings notice.
+   - **Fix:** Unified `disabledReason` / `canRun` in `components/tabs/SobolSensitivityTab.tsx` covering 0 parameters, 0 observables, 0 selected parameters, and invalid bounds; wired `disabled={!canRun}` and `title={disabledReason}` on both sidebar and `EmptyState` buttons, rendered an inline `role="alert"` banner, added `"No observables defined"` disabled select state, added tooltips on `Select all` / `Clear`, and added a `role="status"` settings-changed cue when inputs diverge from completed results.
+4. **[MEDIUM / Beginner UX] `RulesTab` (`Network -> Rules`) opens to a blank `"Select a rule"` state instead of showing the first rule**
+   - **Repro:** Click `Network -> Rules` on any parsed model -> dropdown starts empty (`value=""`) and the panel displays `"Select a rule"` until the user manually picks a rule.
+   - **Fix:** Derived `effectiveRuleId` in `components/tabs/RulesTab.tsx` to automatically fall back to the first reaction rule whenever `selectedRuleId` is unset or stale for the current model, and replaced synchronous `setState`-in-`useEffect` hooks with pure `useMemo` derivation.
+
+### Remaining Non-Blocking Observations
+
+- **[LOW / Live Deploy Lag]** Live GitHub Pages still reflects pre-`#1214`/`#1218` builds for `ShareModal` `Escape`/`role="dialog"`, Explorer-open `Auto-Generate` clipping in inference tabs, and `ComparisonPanel`/`VersionHistoryTab` disabled hints; all are already fixed on `origin/main` or stacked base `fix/live-audit-2026-12-25` (`#1218`).
+- **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
+- **[LOW / Upstream BNG3 WASM]** `0` uncaught `pageerror`s occurred across all live-site and local preview verification scripts.
