@@ -57,3 +57,23 @@ it('identifies unmatched columns and exports only measurements sent to the optim
   expect(String(files?.[0].content).split('\n')[0]).toBe('time,A');
   expect(files?.[0].content).not.toContain('99');
 });
+
+it('shows the PEtab bounds actually sent to the optimizer and preserves CSV drafts', async () => {
+  const max = () => document.getElementById('pe-max-k') as HTMLInputElement | null;
+  fireEvent.change(max()!, { target: { value: '7' } });
+  const petab = screen.getByLabelText('Set import mode to PEtab');
+  fireEvent.click(petab);
+  fireEvent.change(screen.getByLabelText('PEtab combined input'), {
+    target: { value: '[parameters]\nparameterId\tlowerBound\tupperBound\tnominalValue\testimate\tparameterScale\nk\t0.4\t0.8\t0.6\t1\tlin\n\n[measurements]\nobservableId\ttime\tmeasurement\nA\t0\t10\nA\t1\t6' },
+  });
+  expect(max()).toBeNull();
+  expect(screen.getByText('k: 0.6 (0.4 – 0.8)')).toBeTruthy();
+  analyze.mockRejectedValueOnce(new Error('Retry fit'));
+  run();
+  await screen.findByText(/Retry fit/);
+  expect(analyze.mock.calls[0][1].analysisOptions).toMatchObject({
+    parameter_names: ['k'], lower_bounds: [0.4], upper_bounds: [0.8], initial_guess: [0.6],
+  });
+  fireEvent.click(screen.getByLabelText('Set import mode to CSV / GDAT'));
+  expect(max()?.value).toBe('7');
+});

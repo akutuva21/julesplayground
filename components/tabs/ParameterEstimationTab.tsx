@@ -350,12 +350,15 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         : parsePEtabCombined(petabText);
       const names = Array.from(new Set(parsed.measurements.flatMap(point => Object.keys(point.values))));
       return {
+        problem: parsed,
         timePoints: parsed.measurements.length,
         names,
-        error: null as string | null,
+        error: parsed.measurements.length === 0 ? 'No measurements were parsed.'
+          : parsed.paramBounds.length === 0 ? 'No estimated parameters found (estimate=1).' : null,
       };
     } catch (err) {
       return {
+        problem: null,
         timePoints: 0,
         names: [],
         error: err instanceof Error ? err.message : String(err),
@@ -555,37 +558,14 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       }));
 
       if (importMode === 'petab') {
-        try {
-          const petab = hasRequiredPetabFiles
-            ? parsePEtab(buildPetabFileMap())
-            : parsePEtabCombined(petabText);
-
-          if (petab.warnings.length > 0) {
-            console.warn('[PEtab]', petab.warnings.join('; '));
-          }
-
-          if (petab.measurements.length === 0) {
-            setError('PEtab parse error: no measurements were parsed.');
-            return;
-          }
-          if (petab.paramBounds.length === 0) {
-            setError('PEtab parse error: no estimated parameters found (estimate=1).');
-            return;
-          }
-
-          if (petab.parameters.some(p => !p.estimate && model.parameters[p.parameterId] !== p.nominalValue)) {
-            throw new Error('Fixed PEtab parameters must match the loaded model.');
-          }
-          effectiveData = petab.measurements;
-          effectiveParamBounds = petab.paramBounds;
-          const petabParamNames = petab.paramBounds.map((p) => p.name);
-          setSelectedParams(petabParamNames);
-          syncPriorsForParams(petabParamNames);
-        } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : String(err);
-          setError(`PEtab parse error: ${message}`);
-          return;
+        const petab = petabPreview?.problem;
+        if (!petab) throw new Error('Provide valid PEtab input.');
+        if (petab.warnings.length > 0) console.warn('[PEtab]', petab.warnings.join('; '));
+        if (petab.parameters.some(p => !p.estimate && model.parameters[p.parameterId] !== p.nominalValue)) {
+          throw new Error('Fixed PEtab parameters must match the loaded model.');
         }
+        effectiveData = petab.measurements;
+        effectiveParamBounds = petab.paramBounds;
       }
 
       checkBounds(effectiveParamBounds);
@@ -812,101 +792,120 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     <div className="flex flex-col @[900px]:flex-row gap-6 h-full min-h-0 overflow-y-auto @[900px]:overflow-hidden">
       {/* Sidebar - Configuration */}
       <div className="w-full @[900px]:w-80 flex-shrink-0 space-y-4 @[900px]:overflow-y-auto @[900px]:pr-2">
-        <Card className="p-4 space-y-4">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-            1. Select Parameters
-          </h3>
-          <div className="space-y-1 max-h-48 overflow-y-auto">
-            {parameterNames.map(name => (
-              <label key={name} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-800 p-1 rounded transition-colors text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={selectedParams.includes(name)}
-                  onChange={() => handleParamToggle(name)}
-                  className="rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500"
-                />
-                <span className="truncate flex-1 font-mono text-xs" title={name}>{name}</span>
-                <span className="text-[10px] bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 px-1 rounded">
-                  {formatValue(model.parameters[name])}
-                </span>
-              </label>
-            ))}
-          </div>
-          {selectedParams.length === 0 && (
-            <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-              ⚠️ At least one parameter must be selected.
-            </p>
-          )}
-        </Card>
-
-        {selectedParams.length > 0 && (
-          <Card className="p-4 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-              2. Parameter Bounds
-            </h3>
-            <div className="space-y-4 max-h-64 overflow-y-auto pr-2">
-              {priors.map(prior => {
-                const draft = priorDrafts[prior.name] ?? {
-                  mean: String(prior.mean),
-                  min: String(prior.min),
-                  max: String(prior.max),
-                };
-                const pErr = estimationValidation.priorErrors[prior.name];
-                return (
-                <div key={prior.name} className="space-y-2 p-2 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded-md border border-slate-100 dark:border-slate-700">
-                  <div className="text-xs font-bold font-mono text-teal-700 dark:text-teal-400 truncate" title={prior.name}>
-                    {prior.name}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label htmlFor={`pe-mean-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Nominal</label>
-                      <Input
-                        id={`pe-mean-${prior.name}`}
-                        type="number"
-                        step="any"
-                        value={draft.mean}
-                        aria-invalid={Boolean(pErr?.mean)}
-                        onChange={e => updatePriorDraft(prior.name, 'mean', e.target.value)}
-                        className="h-7 text-xs px-1.5"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label htmlFor={`pe-min-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Min</label>
-                      <Input
-                        id={`pe-min-${prior.name}`}
-                        type="number"
-                        step="any"
-                        value={draft.min}
-                        aria-invalid={Boolean(pErr?.min)}
-                        onChange={e => updatePriorDraft(prior.name, 'min', e.target.value)}
-                        className="h-7 text-xs px-1.5"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor={`pe-max-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Max</label>
-                      <Input
-                        id={`pe-max-${prior.name}`}
-                        type="number"
-                        step="any"
-                        value={draft.max}
-                        aria-invalid={Boolean(pErr?.max)}
-                        onChange={e => updatePriorDraft(prior.name, 'max', e.target.value)}
-                        className="h-7 text-xs px-1.5"
-                      />
-                    </div>
-                  </div>
-                </div>
-                );
-              })}
-            </div>
+        {petabPreview ? (
+          <Card className="space-y-2 p-4 text-xs text-slate-700 dark:text-slate-300">
+            <h3 className="font-bold">PEtab parameters and bounds</h3>
+            <p>PEtab sets the estimated parameters, nominal values and bounds. Edit the parameters table to change them.</p>
+            <ul className="space-y-1 break-words font-mono">
+              {petabPreview.problem?.paramBounds.map(({ name, initial, min, max }) => (
+                <li key={name}>{name}: {initial} ({min} – {max})</li>
+              ))}
+            </ul>
           </Card>
+        ) : (
+          <>
+            {importMode === 'petab' && (
+              <p className="text-xs text-slate-700 dark:text-slate-300">
+                These settings apply to Auto-Generate. Imported PEtab data supplies its own parameters and bounds.
+              </p>
+            )}
+            <Card className="p-4 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                1. Select Parameters
+              </h3>
+              <div className="space-y-1 max-h-48 overflow-y-auto">
+                {parameterNames.map(name => (
+                  <label key={name} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-800 p-1 rounded transition-colors text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={selectedParams.includes(name)}
+                      onChange={() => handleParamToggle(name)}
+                      className="rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span className="truncate flex-1 font-mono text-xs" title={name}>{name}</span>
+                    <span className="text-[10px] bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 px-1 rounded">
+                      {formatValue(model.parameters[name])}
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {selectedParams.length === 0 && (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                  ⚠️ At least one parameter must be selected.
+                </p>
+              )}
+            </Card>
+
+            {selectedParams.length > 0 && (
+              <Card className="p-4 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                  2. Parameter Bounds
+                </h3>
+                <div className="space-y-4 max-h-64 overflow-y-auto pr-2">
+                  {priors.map(prior => {
+                    const draft = priorDrafts[prior.name] ?? {
+                      mean: String(prior.mean),
+                      min: String(prior.min),
+                      max: String(prior.max),
+                    };
+                    const pErr = estimationValidation.priorErrors[prior.name];
+                    return (
+                    <div key={prior.name} className="space-y-2 p-2 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded-md border border-slate-100 dark:border-slate-700">
+                      <div className="text-xs font-bold font-mono text-teal-700 dark:text-teal-400 truncate" title={prior.name}>
+                        {prior.name}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label htmlFor={`pe-mean-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Nominal</label>
+                          <Input
+                            id={`pe-mean-${prior.name}`}
+                            type="number"
+                            step="any"
+                            value={draft.mean}
+                            aria-invalid={Boolean(pErr?.mean)}
+                            onChange={e => updatePriorDraft(prior.name, 'mean', e.target.value)}
+                            className="h-7 text-xs px-1.5"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label htmlFor={`pe-min-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Min</label>
+                          <Input
+                            id={`pe-min-${prior.name}`}
+                            type="number"
+                            step="any"
+                            value={draft.min}
+                            aria-invalid={Boolean(pErr?.min)}
+                            onChange={e => updatePriorDraft(prior.name, 'min', e.target.value)}
+                            className="h-7 text-xs px-1.5"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor={`pe-max-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Max</label>
+                          <Input
+                            id={`pe-max-${prior.name}`}
+                            type="number"
+                            step="any"
+                            value={draft.max}
+                            aria-invalid={Boolean(pErr?.max)}
+                            onChange={e => updatePriorDraft(prior.name, 'max', e.target.value)}
+                            className="h-7 text-xs px-1.5"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            )}
+          </>
         )}
 
         <Card className="p-4 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-            3. Estimation Settings
+            {petabPreview ? 'Estimation Settings' : '3. Estimation Settings'}
           </h3>
           <div className="space-y-3">
             <div className="space-y-1">
