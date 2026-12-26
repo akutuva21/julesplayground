@@ -115,6 +115,34 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
     return null;
   }, [activeParams]);
 
+  const totalParameterCount = model ? Object.keys(model.parameters).length : 0;
+  const totalObservableCount = model ? model.observables.length : 0;
+
+  const disabledReason = useMemo(() => {
+    if (isAnalyzing) return 'Sobol sensitivity analysis is currently running';
+    if (!model) return 'Parse a model to run Sobol sensitivity analysis';
+    if (totalParameterCount === 0) return 'Add at least one parameter to your model to run Sobol sensitivity analysis.';
+    if (totalObservableCount === 0 || !selectedObs) return 'Add at least one observable to your model to run Sobol sensitivity analysis.';
+    if (activeParams.length === 0) return 'Select at least one parameter to run Sobol sensitivity analysis';
+    if (boundsValidationError) return boundsValidationError;
+    return undefined;
+  }, [isAnalyzing, model, totalParameterCount, totalObservableCount, selectedObs, activeParams.length, boundsValidationError]);
+
+  const canRun = !disabledReason;
+
+  const settingsChanged = useMemo(() => {
+    if (!results) return false;
+    if (results.observable !== selectedObs || results.settings.baseSamples !== nSamples) {
+      return true;
+    }
+    const prevBounds = results.settings.parameterBounds;
+    if (prevBounds.length !== activeParams.length) return true;
+    return activeParams.some((param, idx) => {
+      const prev = prevBounds[idx];
+      return !prev || prev.name !== param.name || prev.min !== param.min || prev.max !== param.max;
+    });
+  }, [results, selectedObs, nSamples, activeParams]);
+
   const handleCancel = useCallback(() => {
     runGenerationRef.current += 1;
     abortControllerRef.current?.abort();
@@ -124,7 +152,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
   }, []);
 
   const handleRun = async () => {
-    if (!model || activeParams.length === 0 || boundsValidationError) return;
+    if (!model || !canRun) return;
 
     abortControllerRef.current?.abort();
     const abortController = new AbortController();
@@ -280,19 +308,24 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                 id="sobol-focus-obs"
                 value={selectedObs}
                 onChange={e => setSelectedObs(e.target.value)}
-                className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none transition-all cursor-pointer"
-                disabled={isAnalyzing}
+                className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none transition-all cursor-pointer disabled:opacity-50"
+                disabled={isAnalyzing || totalObservableCount === 0}
               >
-                {model.observables.map(o => (
-                  <option key={o.name} value={o.name}>{o.name}</option>
-                ))}
+                {totalObservableCount === 0 ? (
+                  <option value="">No observables defined</option>
+                ) : (
+                  model.observables.map(o => (
+                    <option key={o.name} value={o.name}>{o.name}</option>
+                  ))
+                )}
               </select>
             </div>
 
             <div className="flex items-center gap-2 mt-2">
               <Button
                 onClick={handleRun}
-                disabled={isAnalyzing || activeParams.length === 0 || Boolean(boundsValidationError)}
+                disabled={!canRun}
+                title={disabledReason}
                 className="flex-1 h-10 font-bold bg-amber-600 hover:bg-amber-700 active:scale-[0.98] transition-all shadow-md"
               >
                 {isAnalyzing ? (
@@ -319,9 +352,15 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               )}
             </div>
 
-            {boundsValidationError && (
+            {!isAnalyzing && disabledReason && (
               <div className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300" role="alert">
-                {boundsValidationError}
+                {disabledReason}
+              </div>
+            )}
+
+            {!isAnalyzing && settingsChanged && (
+              <div className="rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-200" role="status">
+                Settings changed since the last run. Click Start Analysis to update results.
               </div>
             )}
 
@@ -357,6 +396,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                 type="button"
                 onClick={() => setParamBounds((current) => Object.fromEntries(Object.entries(current).map(([name, bounds]) => [name, { ...bounds, active: true }]))) }
                 disabled={isAnalyzing || activeParams.length === Object.keys(paramBounds).length}
+                title={activeParams.length === Object.keys(paramBounds).length ? 'All parameters are already selected' : 'Select all parameters'}
                 className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 underline underline-offset-2 disabled:opacity-40"
               >
                 Select all
@@ -365,6 +405,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                 type="button"
                 onClick={() => setParamBounds((current) => Object.fromEntries(Object.entries(current).map(([name, bounds]) => [name, { ...bounds, active: false }]))) }
                 disabled={isAnalyzing || activeParams.length === 0}
+                title={activeParams.length === 0 ? 'No parameters are currently selected' : 'Deselect all parameters'}
                 className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 underline underline-offset-2 disabled:opacity-40"
               >
                 Clear
@@ -551,10 +592,8 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               label: "Start Analysis",
               onClick: () => handleRun(),
               icon: <span>⚡</span>,
-              disabled: isAnalyzing || activeParams.length === 0 || Boolean(boundsValidationError),
-              title: activeParams.length === 0
-                ? 'Select at least one parameter to run Sobol sensitivity analysis'
-                : boundsValidationError ?? undefined,
+              disabled: !canRun,
+              title: disabledReason,
             }}
           />
         )}

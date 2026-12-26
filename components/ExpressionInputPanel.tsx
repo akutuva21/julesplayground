@@ -40,6 +40,52 @@ export function evaluateExpression(expression: string, variables: Record<string,
   return Number.isFinite(result) ? result : null;
 }
 
+/**
+ * Parse a custom expression line, supporting optional `Name = Expression` assignment
+ * without misinterpreting comparison operators (`>=`, `<=`, `==`, `!=`) as assignments.
+ */
+export function parseCustomExpressionLine(
+  line: string,
+  fallbackName: string,
+): { name: string; expression: string } {
+  const trimmedLine = line.trim();
+  const assignmentMatch = trimmedLine.match(/^([A-Za-z_][A-Za-z0-9_ ]*)\s*=(?!=)\s*(.+)$/);
+  if (assignmentMatch) {
+    return {
+      name: assignmentMatch[1].trim(),
+      expression: assignmentMatch[2].trim(),
+    };
+  }
+  return {
+    name: fallbackName.trim(),
+    expression: trimmedLine,
+  };
+}
+
+function buildProbeVariables(
+  observableNames: string[],
+  parameterNames: string[],
+  speciesNames: string[],
+  seedOffset: number,
+): Record<string, number> {
+  const vars = new Map<string, number>();
+  vars.set('time', 1.25 + seedOffset * 0.73);
+  let idx = 1;
+  const assign = (names: string[]) => {
+    for (const name of names) {
+      if (isSafeObjectKey(name) && !vars.has(name)) {
+        // Distinct positive non-integer values prevent accidental A - B === 0 singularities
+        vars.set(name, Number((1.37 + idx * 1.19 + seedOffset * 0.61).toFixed(4)));
+        idx += 1;
+      }
+    }
+  };
+  assign(observableNames);
+  assign(parameterNames);
+  assign(speciesNames);
+  return Object.fromEntries(vars.entries());
+}
+
 registerExpressionMath({
   evaluateExpressionText,
   evaluateExpression,
@@ -61,6 +107,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
   const [newExpr, setNewExpr] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<'math' | 'bngl'>('math');
+  const [isLoadingSpecies, setIsLoadingSpecies] = useState(false);
 
   // Autocomplete state
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -120,29 +167,36 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
     // Split input by newlines to support bulk add
     const lines = input.split('\n').filter(line => line.trim());
     const newExpressions: CustomExpression[] = [...expressions];
-    const testVarsMap = new Map<string, number>();
-    testVarsMap.set('time', 1);
-    observableNames.forEach((name) => { if (isSafeObjectKey(name)) testVarsMap.set(name, 1); });
-    parameterNames.forEach((name) => { if (isSafeObjectKey(name)) testVarsMap.set(name, 1); });
-    speciesNames.forEach((name) => { if (isSafeObjectKey(name)) testVarsMap.set(name, 1); });
-    const testVars = Object.fromEntries(testVarsMap.entries());
+    const probeSets = [
+      buildProbeVariables(observableNames, parameterNames, speciesNames, 0),
+      buildProbeVariables(observableNames, parameterNames, speciesNames, 1),
+    ];
+    const observableSet = new Set(observableNames);
+    const existingNames = new Set(expressions.map((e) => e.name));
 
     let addedCount = 0;
     let lastError: string | null = null;
 
     for (const line of lines) {
-      let name = newExprName.trim();
-      let expression = line.trim();
-
-      // Check if the line follows "Name = Expression" format
-      if (expression.includes('=')) {
-        const parts = expression.split('=');
-        name = parts[0].trim();
-        expression = parts.slice(1).join('=').trim();
-      }
+      const { name, expression } = parseCustomExpressionLine(line, newExprName);
 
       if (!name) {
-        lastError = `Missing name for expression: ${expression}`;
+        lastError = `Missing name for expression "${expression}". Enter a name in the Name field or write "Name = ${expression}".`;
+        continue;
+      }
+
+      if (name === 'time') {
+        lastError = 'Name "time" is reserved for the simulation time axis. Choose a different name.';
+        continue;
+      }
+
+      if (observableSet.has(name)) {
+        lastError = `Name "${name}" is already used by a model observable. Choose a distinct name.`;
+        continue;
+      }
+
+      if (existingNames.has(name)) {
+        lastError = `A custom expression named "${name}" already exists. Choose a unique name.`;
         continue;
       }
 
@@ -152,8 +206,10 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
       }
 
       if (mode === 'math') {
-        const testResult = evaluateExpression(expression, testVars);
-        if (testResult === null) {
+        const testResult = probeSets
+          .map((vars) => evaluateExpression(expression, vars))
+          .find((val) => val !== null);
+        if (testResult === undefined) {
           lastError = `Invalid math expression: ${expression}`;
           continue;
         }
@@ -175,6 +231,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
         color: CHART_COLORS[colorIndex],
         type: mode,
       });
+      existingNames.add(name);
       addedCount++;
     }
 
@@ -217,7 +274,10 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
             <span className="text-xs text-slate-500 dark:text-slate-400">Mode:</span>
             <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 dark:border-slate-700 text-xs">
               <button
-                onClick={() => setMode('math')}
+                onClick={() => {
+                  setMode('math');
+                  if (error) setError(null);
+                }}
                 aria-pressed={mode === 'math'}
                 aria-label="Set mode to math"
                 className={`px-2.5 py-1 rounded-l-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:z-10 ${mode === 'math'
@@ -228,7 +288,10 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
                 Math
               </button>
               <button
-                onClick={() => setMode('bngl')}
+                onClick={() => {
+                  setMode('bngl');
+                  if (error) setError(null);
+                }}
                 disabled={!hasSpeciesData}
                 title={hasSpeciesData ? 'Define observable using BNGL pattern' : 'Requires species-level simulation data'}
                 aria-label="Set mode to BNGL pattern"
@@ -244,12 +307,17 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
             {!hasSpeciesData && onRequestSpeciesData && (
               <button
                 type="button"
+                disabled={isLoadingSpecies}
                 onClick={() => {
-                  void onRequestSpeciesData().catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
+                  setIsLoadingSpecies(true);
+                  setError(null);
+                  void onRequestSpeciesData()
+                    .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+                    .finally(() => setIsLoadingSpecies(false));
                 }}
-                className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
+                className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-wait dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
               >
-                Load species trajectories
+                {isLoadingSpecies ? 'Loading species…' : 'Load species trajectories'}
               </button>
             )}
           </div>
@@ -273,7 +341,10 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:items-end">
             <Input
               value={newExprName}
-              onChange={(e) => setNewExprName(e.target.value)}
+              onChange={(e) => {
+                setNewExprName(e.target.value);
+                if (error) setError(null);
+              }}
               placeholder="Name"
               aria-label="Expression name"
               className="w-full text-sm"

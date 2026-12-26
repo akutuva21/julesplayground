@@ -124,12 +124,77 @@ const matchesKeywordQuery = (example: CatalogExample, term: string): boolean => 
   );
 };
 
+const keywordMatchRank = (example: CatalogExample, term: string): number => {
+  const lower = term.toLowerCase();
+  const nameLower = example.name.toLowerCase();
+  const idLower = example.id.toLowerCase();
+  if (nameLower === lower || idLower === lower) return 0;
+  if (nameLower.startsWith(lower) || idLower.startsWith(lower)) return 1;
+  if (nameLower.includes(lower) || idLower.includes(lower)) return 2;
+  return 3;
+};
+
+export function filterGalleryModels(
+  allModels: CatalogExample[],
+  options: {
+    semanticQuery: string;
+    semanticResults: SearchResult[] | null;
+    searchTerm: string;
+    currentCategoryModels: CatalogExample[];
+  },
+): CatalogExample[] {
+  const { semanticQuery, semanticResults, searchTerm, currentCategoryModels } = options;
+  const trimmedSemanticQuery = semanticQuery.trim();
+
+  if (semanticResults !== null || trimmedSemanticQuery) {
+    const keywordMatches = trimmedSemanticQuery
+      ? allModels
+          .filter((example) => matchesKeywordQuery(example, trimmedSemanticQuery))
+          .sort((a, b) => keywordMatchRank(a, trimmedSemanticQuery) - keywordMatchRank(b, trimmedSemanticQuery))
+      : [];
+
+    const semanticMatches = semanticResults
+      ? semanticResults
+          .filter((result) => result.score >= MIN_SEMANTIC_SIMILARITY_SCORE)
+          .map((result) => {
+            const modelId = result.id.split('/').pop() || result.id;
+            return allModels.find((m) =>
+              m.id === modelId ||
+              m.id === result.filename.replace('.bngl', '') ||
+              m.name.toLowerCase().replace(/\s+/g, '-') === modelId.toLowerCase() ||
+              m.name.toLowerCase().replace(/\s+/g, '_') === modelId.toLowerCase(),
+            );
+          })
+          .filter((m): m is NonNullable<typeof m> => m !== undefined)
+      : [];
+
+    // Rank direct keyword hits first (especially while AI embeddings are still loading),
+    // then append deduplicated high-similarity semantic hits.
+    const merged = new Map<string, CatalogExample>();
+    for (const model of keywordMatches) merged.set(model.id, model);
+    for (const model of semanticMatches) {
+      if (!merged.has(model.id)) merged.set(model.id, model);
+    }
+    return Array.from(merged.values());
+  }
+
+  const trimmedKeyword = searchTerm.trim();
+  if (trimmedKeyword) {
+    return allModels
+      .filter((example) => matchesKeywordQuery(example, trimmedKeyword))
+      .sort((a, b) => keywordMatchRank(a, trimmedKeyword) - keywordMatchRank(b, trimmedKeyword));
+  }
+
+  return currentCategoryModels;
+}
+
 export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen, onClose, onSelect, onImportSBML }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [focusedExample, setFocusedExample] = useState<string | null>(null);
   const [semanticResults, setSemanticResults] = useState<SearchResult[] | null>(null);
   const [semanticQuery, setSemanticQuery] = useState('');
+  const [isSemanticSearching, setIsSemanticSearching] = useState(false);
   const [semanticInputKey, setSemanticInputKey] = useState(0);
   const semanticQueryRef = React.useRef('');
   const [loadingId, setLoadingId] = useState<string | null>(null);
@@ -152,47 +217,18 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
     console.log('[ExampleGalleryModal] Total category count:', categories.reduce((sum, cat) => sum + cat.models.length, 0));
   }
 
-  const filteredExamples = useMemo(() => {
-    // If semantic search ran, keep only genuinely relevant hits above the similarity floor,
-    // falling back to keyword matching on the same query so short model IDs still resolve.
-    if (semanticResults !== null) {
-      const relevant = semanticResults.filter((result) => result.score >= MIN_SEMANTIC_SIMILARITY_SCORE);
-      const mapped = relevant
-        .map(result => {
-          // Match by id or by filename (without .bngl extension)
-          const modelId = result.id.split('/').pop() || result.id;
-          return allModels.find(m =>
-            m.id === modelId ||
-            m.id === result.filename.replace('.bngl', '') ||
-            m.name.toLowerCase().replace(/\s+/g, '-') === modelId.toLowerCase() ||
-            m.name.toLowerCase().replace(/\s+/g, '_') === modelId.toLowerCase()
-          );
-        })
-        .filter((m): m is NonNullable<typeof m> => m !== undefined);
+  const isPrimarySearchActive = semanticResults !== null || semanticQuery.trim().length > 0;
 
-      // Deduplicate the mapped models by id to prevent duplicates in the UI
-      const deduped = Array.from(new Map(mapped.map(m => [m.id, m])).values());
-      if (deduped.length > 0) {
-        return deduped;
-      }
-
-      const trimmedSemanticQuery = semanticQuery.trim();
-      if (trimmedSemanticQuery) {
-        return allModels.filter((example) => matchesKeywordQuery(example, trimmedSemanticQuery));
-      }
-
-      return [];
-    }
-
-    // Use keyword search if there's a search term
-    if (searchTerm) {
-      return allModels.filter((example) => matchesKeywordQuery(example, searchTerm));
-    }
-
-    // Category-scoped list when not searching
-    if (!currentCategory) return [];
-    return currentCategory.models;
-  }, [searchTerm, semanticResults, semanticQuery, currentCategory, allModels]);
+  const filteredExamples = useMemo(
+    () =>
+      filterGalleryModels(allModels, {
+        semanticQuery,
+        semanticResults,
+        searchTerm,
+        currentCategoryModels: currentCategory?.models ?? [],
+      }),
+    [allModels, semanticQuery, semanticResults, searchTerm, currentCategory],
+  );
 
   const displayedExamples = filteredExamples;
 
@@ -236,25 +272,35 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
   const handleSemanticQueryChange = React.useCallback((nextQuery: string) => {
     semanticQueryRef.current = nextQuery;
     setSemanticQuery(nextQuery);
-    if (!nextQuery.trim()) {
-      setSemanticResults(null);
+    setSemanticResults(null);
+    if (nextQuery.trim()) {
+      setSearchTerm('');
     }
   }, []);
 
   // Handle semantic search results
-  const handleSemanticResults = (results: SearchResult[]) => {
+  const handleSemanticResults = React.useCallback((results: SearchResult[]) => {
     if (results.length > 0 || semanticQueryRef.current.trim()) {
       setSemanticResults(results);
       setSearchTerm(''); // Clear keyword search when semantic search is active
     } else {
       setSemanticResults(null);
     }
-  };
+  }, []);
+
+  const handleSemanticSearchStart = React.useCallback(() => {
+    setIsSemanticSearching(true);
+  }, []);
+
+  const handleSemanticSearchEnd = React.useCallback(() => {
+    setIsSemanticSearching(false);
+  }, []);
 
   const handleClearSemanticSearch = () => {
     semanticQueryRef.current = '';
     setSemanticQuery('');
     setSemanticResults(null);
+    setIsSemanticSearching(false);
     setSemanticInputKey((prev) => prev + 1);
   };
 
@@ -264,6 +310,7 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
     setFocusedExample(null);
     setSemanticQuery('');
     setSemanticResults(null);
+    setIsSemanticSearching(false);
     setModelLoadError(null);
     setBioModelsImportError(null);
     setBioModelsLoadingId(null);
@@ -347,24 +394,27 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                     key={semanticInputKey}
                     onResults={handleSemanticResults}
                     onQueryChange={handleSemanticQueryChange}
-                    onSearchStart={() => {}}
-                    onSearchEnd={() => {}}
+                    onSearchStart={handleSemanticSearchStart}
+                    onSearchEnd={handleSemanticSearchEnd}
                   />
                 </div>
 
-                {/* Semantic search results indicator */}
-                {semanticResults !== null && (
-                  <div className="mb-4 flex items-center justify-between">
-                    <span className="text-sm text-slate-600 dark:text-slate-300">
+                {/* Primary search results indicator (instant keyword matches + AI results) */}
+                {isPrimarySearchActive && (
+                  <div className="mb-4 flex items-center justify-between gap-2">
+                    <span className="text-sm text-slate-600 dark:text-slate-300" role="status">
                       {filteredExamples.length > 0
-                        ? `Found ${filteredExamples.length} matching model${filteredExamples.length === 1 ? '' : 's'}`
-                        : semanticQuery.trim()
-                          ? `No models match "${semanticQuery.trim()}"`
-                          : 'No matching models found'}
+                        ? `Found ${filteredExamples.length} matching model${filteredExamples.length === 1 ? '' : 's'}${isSemanticSearching ? ' (refining with AI…)' : ''}`
+                        : isSemanticSearching
+                          ? `Searching models for "${semanticQuery.trim()}"…`
+                          : semanticQuery.trim()
+                            ? `No models match "${semanticQuery.trim()}"`
+                            : 'No matching models found'}
                     </span>
                     <button
+                      type="button"
                       onClick={handleClearSemanticSearch}
-                      className="text-xs text-primary hover:underline"
+                      className="text-xs text-primary hover:underline shrink-0"
                       aria-label="Clear semantic search results and browse categories"
                     >
                       Clear &amp; browse categories
@@ -372,8 +422,8 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                   </div>
                 )}
 
-                {/* Fallback keyword search (shows when no semantic results) */}
-                {!semanticResults && (
+                {/* Fallback keyword search (shows when primary search is empty) */}
+                {!isPrimarySearchActive && (
                   <div className="relative mb-4">
                     <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" aria-hidden="true" />
                     <Input
@@ -398,8 +448,8 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                   </div>
                 )}
 
-                {/* Category Tabs - hide when semantic results are shown */}
-                {!semanticResults && !searchTerm && (
+                {/* Category Tabs - hide when searching */}
+                {!isPrimarySearchActive && !searchTerm && (
                   <div className="flex flex-wrap gap-2 mb-6 border-b border-stone-200 dark:border-slate-700 pb-4">
                     {categories.map(category => (
                       <button
@@ -416,8 +466,8 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                   </div>
                 )}
 
-                {/* Category Description - hide when semantic results are shown */}
-                {!semanticResults && !searchTerm && currentCategory && (
+                {/* Category Description - hide when searching */}
+                {!isPrimarySearchActive && !searchTerm && currentCategory && (
                   <p className="text-sm text-slate-600 dark:text-slate-400 mb-4 italic">
                     {currentCategory.description}
                   </p>
@@ -492,12 +542,22 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                     <p className="text-slate-500 dark:text-slate-400">
                       {searchTerm.trim()
                         ? `No models match "${searchTerm.trim()}".`
-                        : 'No models match your search.'}
+                        : semanticQuery.trim()
+                          ? isSemanticSearching
+                            ? `Searching models for "${semanticQuery.trim()}"…`
+                            : `No models match "${semanticQuery.trim()}".`
+                          : 'No models match your search.'}
                     </p>
-                    {searchTerm.trim() && (
+                    {(searchTerm.trim() || semanticQuery.trim()) && (
                       <button
                         type="button"
-                        onClick={() => setSearchTerm('')}
+                        onClick={() => {
+                          if (searchTerm.trim()) {
+                            setSearchTerm('');
+                          } else {
+                            handleClearSemanticSearch();
+                          }
+                        }}
                         className="text-xs font-medium text-primary hover:underline"
                       >
                         Clear filter &amp; browse categories
