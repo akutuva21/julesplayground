@@ -910,4 +910,27 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(renameBtn.parentElement?.className).toContain('group-focus-within:opacity-100');
     expect(renameBtn.parentElement?.className).not.toContain('hidden');
   });
+
+  it('renders HelpSection without skipped heading levels or low-contrast opacity-70 labels', () => {
+    const { container } = render(
+      <HelpSection
+        title="Time Courses"
+        description="Visualize observable trajectories over time."
+        features={['Real-time plotting', 'Custom expressions']}
+        plotDescription="Concentration on Y-axis vs time on X-axis."
+      />,
+    );
+
+    const toggle = within(container).getByRole('button', { name: /About Time Courses/i });
+    expect(toggle.getAttribute('type')).toBe('button');
+    fireEvent.click(toggle);
+
+    expect(container.querySelector('h5')).toBeNull();
+    const keyFeatures = within(container).getByText('Key Features');
+    const understandingPlot = within(container).getByText('Understanding the Plot');
+    expect(keyFeatures.className).not.toContain('opacity-70');
+    expect(understandingPlot.className).not.toContain('opacity-70');
+    expect(keyFeatures.className).toContain('text-blue-800');
+    expect(understandingPlot.className).toContain('text-blue-800');
+  });
 });
