@@ -279,3 +279,17 @@ describe('ODE tolerance overrides', () => {
     expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ atol: 1e-7, rtol: 2e-4 }));
   });
 });
+
+it.each(['ssa', 'pla', 'psa', 'nf'] as const)('checks the BNG3 uint32 seed boundary for %s', async method => {
+  const onRun = vi.fn();
+  render(<SimulationControls onRun={onRun} isSimulating={false} modelExists simulationMethod={method} />);
+  fireEvent.click(screen.getByLabelText('Configure simulation options'));
+  const seed = await screen.findByLabelText('Seed');
+  fireEvent.change(seed, { target: { value: '4294967296' } });
+  fireEvent.click(screen.getByLabelText('Run simulation'));
+  expect(onRun).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent(/Seed.*4294967295/);
+  fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '4294967295' } });
+  fireEvent.click(screen.getByLabelText('Run simulation'));
+  expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ method, seed: 4294967295 }));
+});

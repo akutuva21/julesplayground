@@ -6,7 +6,7 @@ import { SettingsIcon } from './icons/SettingsIcon';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { SimulationOptions } from '../types';
-import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
+import { getSimulationOptionsFromParsedModel, MAX_SIMULATION_SEED } from '../services/bngl/simulationOptions';
 import { assertSupportedSolver } from '../services/legacySolverGuard';
 import type { SavedSimulationControls } from '../services/workspace/types';
 import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
@@ -353,8 +353,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     const seed = { ssa: ssaSeed, pla: plaSeed, psa: psaSeed, nf: nfsimSeed }[method];
     if (seed.trim()) {
       methodOptions.seed = Number(seed);
-      if (!Number.isSafeInteger(methodOptions.seed) || methodOptions.seed < 0) {
-        methodErrors.push('Seed must be a non-negative whole number.');
+      if (!Number.isSafeInteger(methodOptions.seed) || methodOptions.seed < 0 || methodOptions.seed > MAX_SIMULATION_SEED) {
+        methodErrors.push(`Seed must be a non-negative whole number up to ${MAX_SIMULATION_SEED}.`);
       }
     }
   }

@@ -119,3 +119,42 @@ it.each([1, 3])('lets users inspect all %i runs without a UMAP', async count => 
   fireEvent.click(screen.getByRole('button', { name: 'Clear selected run' }));
   expect((screen.getByLabelText('Trajectory run') as HTMLSelectElement).value).toBe('');
 });
+
+it('reserves a distinct uint32 seed for every run before sending the ensemble', async () => {
+  setup(5);
+  change('Seed', '4294967292');
+  const button = screen.getByRole('button', { name: /Run Ensemble/ });
+  fireEvent.click(button);
+  expect(runEnsemble).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toContain('4294967291');
+  change('Ensemble Size', '4');
+  await run();
+  expect(runEnsemble.mock.calls[0][1].seed).toBe(4294967292);
+  change('Seed', '9007199254740992');
+  fireEvent.click(button);
+  expect(runEnsemble).toHaveBeenCalledTimes(1);
+});
+
+it('distinguishes edited simulation settings from live map controls and the exported run', async () => {
+  setup(5);
+  change('Seed', '149');
+  await run();
+  const notice = /previous ensemble/i;
+  change('Scaling', 'raw');
+  change('Seed', '1.49e2');
+  expect(screen.queryByText(notice)).toBeNull();
+  change('Ensemble Size', '50');
+  expect(screen.getByText(notice).textContent).toMatch(/5.*SSA/);
+  expect(JSON.parse(screen.getByTestId('settings').textContent!).ensemble.ensembleSize).toBe(5);
+  change('Ensemble Size', '5');
+  expect(screen.queryByText(notice)).toBeNull();
+  change('Seed', '');
+  expect(screen.getByText(notice)).toBeTruthy();
+  change('Seed', '149');
+  change('Simulation Method', 'psa');
+  expect(screen.getByText(notice)).toBeTruthy();
+  await run();
+  expect(screen.queryByText(notice)).toBeNull();
+  change('Pop Level', '32');
+  expect(screen.getByText(notice)).toBeTruthy();
+});
