@@ -19,3 +19,21 @@ export function formatSimulationErrorMessage(rawMessage: string): string {
 
   return trimmed.startsWith('Simulation failed:') ? trimmed : `Simulation failed: ${trimmed}`;
 }
+
+/**
+ * Formats model-export failures (SBML, NET, ODE, SED-ML, OMEX) so beginners see
+ * the actual engine reason instead of an opaque "Check console for details" prompt.
+ */
+export function formatExportErrorMessage(formatLabel: string, error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  const detail = raw.trim().replace(/\s+/g, ' ');
+  if (!detail) {
+    return `Failed to export ${formatLabel}.`;
+  }
+  return `Failed to export ${formatLabel}: ${detail}`;
+}
