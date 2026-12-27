@@ -273,3 +273,40 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
   - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
   - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
 
+---
+
+## 2026-12-27
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-27` (base: `fix/daily-redteam-2026-12-26`, previous stacked PR: `#1224`; deduplicated against all open PRs `#1215`–`#1231`)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-25 and 2026-12-26):
+  1. **Lane 1 — WASM Solver & WebWorker Lifecycle** (`services/bng3Loader.ts`, `services/bnglWorker.ts`, `services/bnglService.ts`, `services/BnglWorkerPool.ts`, `services/workerResultTransport.ts`)
+- **Verified Fixes (4)**:
+  1. **Dropped `print_functions` columns in BNG3 simulation results** (`services/bng3Loader.ts`, `services/bnglWorker.ts`; regression test: `tests/services/bng3PrintFunctions.spec.ts`):
+     - When a model requested `print_functions=>1` in an authored `simulate(...)` action or `options.print_functions = true`, `bng3_finite` computed and returned a column-major `functions` buffer, but `mapHostResponseToSimulationResults` only read `time`, `observables`, `species`, and `firing_log`, silently dropping every function column (diverging from native BNG3 `.gdat` output).
+     - Merged the `functions` buffer into `headers`, `data`, and `dataBySuffix` when `print_functions` is explicitly active (keeping `headers` unchanged when `print_functions` is not enabled, even when commented out in BNGL). Verified values against native BNG3 Python (`_bionetgen_cpp`) `.gdat` oracle.
+  2. **Dropped `maxAgg`/`maxStoich` limits, double network expansion, and skipped rule expansion in `generate_network` and `get_prepared_network`** (`services/bng3Loader.ts`, `services/bnglWorker.ts`; regression test: `tests/services/workerGenerateNetworkLimits.spec.ts`):
+     - `generate_network` ran `generateNetworkWithBng3` (with `maxAgg`, without `maxStoich`) and then opened a second BNG3 session via `exportTextWithBng3({ format: 'net', generateNetwork: true })` without `maxAgg`/`maxStoich`, causing bounded polymerization models (e.g., `maxAgg: 3`) to explode with `EXPANSION_ERROR` or return unbounded networks while expanding twice.
+     - `get_prepared_network` gated expansion on `(prepared.reactions?.length ?? 0) === 0`, which was always `false` for `parseBNGL` outputs (which populate unexpanded pattern-level `reactions`), skipping BNG3 network expansion and dropping `model.networkOptions` limits.
+     - Added single-session `generateNetworkAndExportNetWithBng3` and forwarded `maxAgg`/`maxStoich` through `exportTextWithBng3`, `generate_network`, and `get_prepared_network` (and reused `expandedCachedModels` when no overrides are active).
+  3. **Zeroed expression-rate constants and dropped `$` constant-species flags in `parseGeneratedNetIntoModel`** (`services/bnglWorker.ts`; regression test: `tests/services/workerNetRateParsing.spec.ts`):
+     - BNG3 and `BNG2.pl` emit synthetic `rateLawN`/`_rateLawN` entries in `.net` `begin parameters` for non-atomic rule rates (e.g., `k1+k2`, `(k1+k2)*0.5`), but `parseGeneratedNetIntoModel` skipped `begin parameters` and only split flat `*`/`/` expressions, turning every compiled expression rate into `rateConstant: 0`, and omitted `isConstant: true` on `$` fixed species.
+     - Parsed `.net` `begin parameters` into the evaluation map, evaluated parameter/seed/reaction expressions via `evaluateParameterExpression`, and preserved `isConstant: true` for `$` species (matching `parseBNGL`).
+  4. **Explicit `method: 'nf'` on mixed-method models silently running `bng3_finite`, and Auto single-phase mode ignoring option overrides** (`services/bnglWorker.ts`; regression test: `tests/services/workerMethodDispatch.spec.ts`):
+     - `isNF = effectiveMethod === 'nf' && !hasMixedMethods` evaluated to `false` when a user explicitly selected NFsim on a mixed-method model, silently routing the run through `bng3_finite` (`network_free: false`, executing finite phases) instead of `bng3_nf`.
+     - `singlePhaseUnmodified` omitted `sparse`, `poplevel`, `print_functions`, and `steadyStateTolerance`, keeping single-phase Auto runs in `mode: 'authored'` and discarding explicit UI overrides such as `sparse: true` (`cvode` instead of `cvode_sparse`).
+     - Routed explicit `method: 'nf'` to `bng3_nf` regardless of authored mixed-method phases and checked `sparse`, `poplevel`, `print_functions`, and `steadyStateTolerance` in `singlePhaseUnmodified`.
+- **Found, Not Fixed (Upstream BNG3 WASM)**:
+  - The pinned `bng3_finite.wasm` (`b7f15db62e4a76ab2685366e871ea80256fc9b3c`) ignores 3D compartment volume scaling (`V_cell = 2.0`, `compartment_overrides`) during ODE integration of bimolecular `@CP:A(b) + @CP:B(a) -> @CP:A(b!1).B(a!1)` (`98.0392` vs native BNG3 C++ `96.1538` and `.net` `0.5*kf`). Needs an upstream BNG3 WASM refresh.
+  - `session_generate_network` in the pinned `bng3_finite.wasm` honors authored `generate_network({max_stoich=>{A=>3}})` and request `max_agg`, but ignores request-level `max_stoich` JSON overrides; `julesplayground` now forwards `max_stoich` cleanly so it will take effect once upstream BNG3 WASM wires it.
+- **Probed Clean**:
+  - `Bng3WorkerSessionManager` persistent session state reset across repeated runs for generated non-seed species, `species_overrides`, parameter-driven seed species (`A0`), derived parameters (`k_eff = 2*k`), multi-phase `setParameter`/`setConcentration`, and recovery after a failed `YIELD_NF_PHASE`.
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors across all 6 modified/added `.ts` files)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched)
+  - `npm run test:fast`: PASS (139/139 files, 1,185/1,185 tests)
+  - `npm run test:full:safe`: PASS (102/102 files, 961/961 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1 in Chromium)
+
+
