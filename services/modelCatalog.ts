@@ -59,7 +59,7 @@ function normalizeLookupValue(value: string): string {
   return value.trim().toLowerCase().replace(/\.bngl$/i, '');
 }
 
-function _mapEntry(entry: ManifestEntry): CatalogExample {
+function mapManifestEntry(entry: ManifestEntry): CatalogExample {
   return {
     id: entry.id,
     name: entry.name,
@@ -71,6 +71,33 @@ function _mapEntry(entry: ManifestEntry): CatalogExample {
     visible: entry.visible !== false,
     bng2Compatible: entry.bng2_compatible,
   };
+}
+
+function findInManifest(
+  manifest: ModelManifest,
+  query: string,
+  options: { includeHidden?: boolean } = {}
+): CatalogExample | null {
+  const normalized = normalizeLookupValue(query);
+
+  for (const entry of manifest.models) {
+    if (options.includeHidden === false && entry.visible === false) {
+      continue;
+    }
+    const candidates = [
+      entry.id,
+      entry.name,
+      entry.path,
+      entry.path?.split('/').pop(),
+      entry.file,
+    ].filter((value): value is string => Boolean(value));
+
+    if (candidates.some((value) => normalizeLookupValue(value) === normalized)) {
+      return mergeExample(mapManifestEntry(entry), entry);
+    }
+  }
+
+  return null;
 }
 
 function toManifestLookupKeys(value: string): string[] {
@@ -361,10 +388,43 @@ export function getModelCatalogSync(): ModelCatalog | null {
   return catalogCache;
 }
 
+export async function resolveDefaultCatalogExample(): Promise<CatalogExample | null> {
+  if (catalogCache) {
+    return catalogCache.defaultModelId
+      ? catalogCache.examples.find((example) => example.id === catalogCache!.defaultModelId) ?? null
+      : null;
+  }
+
+  const manifest = await getManifest();
+  const preferredDefault =
+    getEnvString('VITE_RULEHUB_DEFAULT_MODEL_ID') ?? getEnvString('VITE_DEFAULT_MODEL_ID');
+
+  const preferredMatch = preferredDefault ? findInManifest(manifest, preferredDefault) : null;
+  if (preferredMatch) return preferredMatch;
+
+  const abMatch = findInManifest(manifest, 'AB');
+  if (abMatch) return abMatch;
+
+  const fallbackEntry =
+    manifest.models.find((entry) => entry.visible !== false) ?? manifest.models[0] ?? null;
+  return fallbackEntry ? mergeExample(mapManifestEntry(fallbackEntry), fallbackEntry) : null;
+}
+
 export async function findCatalogExampleByQuery(
   query: string,
   options: { includeHidden?: boolean } = {}
 ): Promise<CatalogExample | null> {
+  if (catalogCache) {
+    const pool = options.includeHidden === false ? catalogCache.visibleExamples : catalogCache.examples;
+    return findInExamples(pool, query);
+  }
+
+  const manifest = await getManifest();
+  const manifestMatch = findInManifest(manifest, query, options);
+  if (manifestMatch) {
+    return manifestMatch;
+  }
+
   const catalog = await loadModelCatalog();
   const pool = options.includeHidden === false ? catalog.visibleExamples : catalog.examples;
   return findInExamples(pool, query);

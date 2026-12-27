@@ -975,13 +975,26 @@ function App() {
 
     const initializeModel = async () => {
       try {
-        const { loadModelCatalog, findCatalogExampleByQuery } = await import('./services/modelCatalog');
-        const catalog = await loadModelCatalog();
-        if (cancelled) return;
-        for (const example of catalog.examples) {
-          loadedCatalogIds.add(example.id);
+        const catalogModule = await import('./services/modelCatalog');
+        const { loadModelCatalog, findCatalogExampleByQuery } = catalogModule;
+        const resolveDefaultCatalogExample =
+          'resolveDefaultCatalogExample' in catalogModule &&
+          typeof catalogModule.resolveDefaultCatalogExample === 'function'
+            ? catalogModule.resolveDefaultCatalogExample
+            : null;
+
+        // Avoid eagerly downloading the full gallery-data bundle on startup when manifest-only
+        // lookup can resolve the shared, query-selected, or default model directly.
+        const useFastStartupLookup = resolveDefaultCatalogExample !== null;
+        let fullCatalog: Awaited<ReturnType<typeof loadModelCatalog>> | null = null;
+        if (!useFastStartupLookup) {
+          fullCatalog = await loadModelCatalog();
+          if (cancelled) return;
+          for (const example of fullCatalog.examples) {
+            loadedCatalogIds.add(example.id);
+          }
+          setDefaultCatalogModelId(fullCatalog.defaultModelId);
         }
-        setDefaultCatalogModelId(catalog.defaultModelId);
 
         const shared = hasSharedModelHash()
           ? (await import('./src/utils/shareUrl')).getSharedModelFromUrl()
@@ -995,6 +1008,7 @@ function App() {
           if (cancelled) return;
 
           if (example) {
+            loadedCatalogIds.add(example.id);
             setLoadedModelId(example.id);
             setLoadedModelName(shared.name ?? example.name);
           } else {
@@ -1033,14 +1047,20 @@ function App() {
           return;
         }
 
-        const defaultExample = catalog.defaultModelId
-          ? catalog.examples.find((example) => example.id === catalog.defaultModelId)
-          : null;
+        const defaultExample = useFastStartupLookup
+          ? await resolveDefaultCatalogExample()
+          : (fullCatalog?.defaultModelId
+              ? fullCatalog.examples.find((example) => example.id === fullCatalog.defaultModelId) ?? null
+              : null);
+        if (cancelled) return;
 
         if (!defaultExample) {
           console.warn('[App] No default RuleHub model available for startup.');
           return;
         }
+
+        loadedCatalogIds.add(defaultExample.id);
+        setDefaultCatalogModelId(defaultExample.id);
 
         const nextCode = await applyCatalogModel(defaultExample);
         if (cancelled) return;
