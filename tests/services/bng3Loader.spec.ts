@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BNG_HOST_ABI_VERSION,
   getPinnedBng3Manifest,
@@ -403,5 +403,21 @@ end model`;
     });
     expect(autoRes.provenance?.engine_core).toBe('nfnext');
     expect(autoRes.data.length).toBe(3);
+  });
+
+  it('reuses SHA-256-verified WASM bytes for instantiation without re-reading bng3_finite.wasm', async () => {
+    const manifest = getPinnedBng3Manifest();
+    const expectedBytes = manifest.modules.bng3_finite!.wasm.bytes;
+    const instantiateSpy = vi.spyOn(WebAssembly, 'instantiate');
+    try {
+      const client = await getBng3Client('bng3_finite');
+      expect(client.hello().bng3_commit).toBe(manifest.bng3_commit);
+      expect(instantiateSpy).toHaveBeenCalledTimes(1);
+      const firstArg = instantiateSpy.mock.calls[0]?.[0];
+      expect(firstArg).toBeInstanceOf(ArrayBuffer);
+      expect((firstArg as ArrayBuffer).byteLength).toBe(expectedBytes);
+    } finally {
+      instantiateSpy.mockRestore();
+    }
   });
 });

@@ -333,7 +333,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
 
   if (graphData.nodes.length === 0) {
     return (
-      <div className="flex items-center justify-center h-full text-slate-500 dark:text-slate-400">
+      <div className="flex items-center justify-center h-full text-slate-600 dark:text-slate-300">
         No influence data. Parse a model with rules to generate the influence graph.
       </div>
     );
@@ -344,25 +344,27 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
       {/* Toolbar */}
       <div role="toolbar" aria-label="Influence graph controls" className="flex flex-col gap-1 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700">
         {/* Row 1: Layout Buttons */}
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">Layout:</span>
-          <Button variant={activeLayout === 'hierarchical' ? 'primary' : 'subtle'} onClick={() => runLayout('hierarchical')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Hierarchical (dagre)">
+        <div role="group" aria-label="Graph layout" className="flex flex-wrap items-center gap-1">
+          <span className="text-xs text-slate-600 dark:text-slate-300 mr-1">Layout:</span>
+          <Button variant={activeLayout === 'hierarchical' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'hierarchical'} onClick={() => runLayout('hierarchical')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Hierarchical (dagre)">
             {isLayoutRunning && activeLayout === 'hierarchical' ? <LoadingSpinner className="w-3 h-3" /> : '↓ Hier'}
           </Button>
-          <Button variant={activeLayout === 'cose' ? 'primary' : 'subtle'} onClick={() => runLayout('cose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Force-Directed (Standard)">
+          <Button variant={activeLayout === 'cose' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'cose'} onClick={() => runLayout('cose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Force-Directed (Standard)">
             {isLayoutRunning && activeLayout === 'cose' ? <LoadingSpinner className="w-3 h-3" /> : '⚡ Cose'}
           </Button>
-          <Button variant={activeLayout === 'fcose' ? 'primary' : 'subtle'} onClick={() => runLayout('fcose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Fast Compound Force-Directed">
+          <Button variant={activeLayout === 'fcose' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'fcose'} onClick={() => runLayout('fcose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Fast Compound Force-Directed">
             {isLayoutRunning && activeLayout === 'fcose' ? <LoadingSpinner className="w-3 h-3" /> : '✨ Smart'}
           </Button>
-          <Button variant={activeLayout === 'grid' ? 'primary' : 'subtle'} onClick={() => runLayout('grid')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Grid Layout">
+          <Button variant={activeLayout === 'grid' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'grid'} onClick={() => runLayout('grid')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Grid Layout">
             {isLayoutRunning && activeLayout === 'grid' ? <LoadingSpinner className="w-3 h-3" /> : '▦ Grid'}
-          </Button>          <Button variant={activeLayout === 'concentric' ? 'primary' : 'subtle'} onClick={() => runLayout('concentric')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Concentric Rings">
+          </Button>
+          <Button variant={activeLayout === 'concentric' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'concentric'} onClick={() => runLayout('concentric')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Concentric Rings">
             {isLayoutRunning && activeLayout === 'concentric' ? <LoadingSpinner className="w-3 h-3" /> : '\u25ce Rings'}
           </Button>
-          <Button variant={activeLayout === 'breadthfirst' ? 'primary' : 'subtle'} onClick={() => runLayout('breadthfirst')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Breadth-first Tree">
+          <Button variant={activeLayout === 'breadthfirst' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'breadthfirst'} onClick={() => runLayout('breadthfirst')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Breadth-first Tree">
             {isLayoutRunning && activeLayout === 'breadthfirst' ? <LoadingSpinner className="w-3 h-3" /> : '\u22a2 Tree'}
-          </Button>          <Button variant={activeLayout === 'circle' ? 'primary' : 'subtle'} onClick={() => runLayout('circle')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Circle Layout">
+          </Button>
+          <Button variant={activeLayout === 'circle' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'circle'} onClick={() => runLayout('circle')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Circle Layout">
             {isLayoutRunning && activeLayout === 'circle' ? <LoadingSpinner className="w-3 h-3" /> : '○ Circle'}
           </Button>
         </div>
@@ -373,7 +375,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
             {isLayoutRunning ? <LoadingSpinner className="w-3 h-3" /> : 'Redo'}
           </Button>
           <div className="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-1" />
-          <span className="text-xs text-slate-500 dark:text-slate-400">Export:</span>
+          <span className="text-xs text-slate-600 dark:text-slate-300">Export:</span>
           <Button variant="subtle" onClick={() => {
             const cy = cyRef.current;
             if (!cy) return;

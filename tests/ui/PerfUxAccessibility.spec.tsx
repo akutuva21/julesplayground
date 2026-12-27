@@ -910,4 +910,41 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(renameBtn.parentElement?.className).toContain('group-focus-within:opacity-100');
     expect(renameBtn.parentElement?.className).not.toContain('hidden');
   });
+
+  it('renders HelpSection without skipped heading levels or low-contrast opacity-70 labels', () => {
+    const { container } = render(
+      <HelpSection
+        title="Time Courses"
+        description="Visualize observable trajectories over time."
+        features={['Real-time plotting', 'Custom expressions']}
+        plotDescription="Concentration on Y-axis vs time on X-axis."
+      />,
+    );
+
+    const toggle = within(container).getByRole('button', { name: /About Time Courses/i });
+    expect(toggle.getAttribute('type')).toBe('button');
+    fireEvent.click(toggle);
+
+    expect(container.querySelector('h5')).toBeNull();
+    const keyFeatures = within(container).getByText('Key Features');
+    const understandingPlot = within(container).getByText('Understanding the Plot');
+    expect(keyFeatures.className).not.toContain('opacity-70');
+    expect(understandingPlot.className).not.toContain('opacity-70');
+    expect(keyFeatures.className).toContain('text-blue-800');
+    expect(understandingPlot.className).toContain('text-blue-800');
+  });
+
+  it('gives Modal close button type="button" and WCAG AA icon contrast', () => {
+    const { container } = render(
+      <Modal isOpen={true} onClose={vi.fn()} title="Test Dialog">
+        <p>Body</p>
+      </Modal>,
+    );
+
+    const closeBtn = within(container).getByRole('button', { name: 'Close modal' });
+    expect(closeBtn.getAttribute('type')).toBe('button');
+    expect(closeBtn.className).toContain('text-slate-600');
+    expect(closeBtn.className).toContain('dark:text-slate-300');
+    expect(closeBtn.className).not.toContain('text-slate-400');
+  });
 });

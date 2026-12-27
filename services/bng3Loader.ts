@@ -270,7 +270,9 @@ async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string> {
   }
   const source: BufferSource =
     bytes instanceof Uint8Array
-      ? (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+      ? bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
       : bytes;
   const digest = await globalThis.crypto.subtle.digest('SHA-256', source);
   return Array.from(new Uint8Array(digest))
@@ -312,7 +314,7 @@ async function verifyAssetDigests(
   jsUrl: string,
   wasmUrl: string,
   manifest: Bng3WasmManifest,
-): Promise<void> {
+): Promise<{ jsBytes: Uint8Array; wasmBytes: Uint8Array }> {
   assertValidWasmManifest(manifest);
   const entry = manifest.modules[moduleKind];
   if (!entry) {
@@ -342,6 +344,8 @@ async function verifyAssetDigests(
       `WASM_MANIFEST_MISMATCH: ${moduleKind}.wasm sha256 ${wasmHash} !== expected ${entry.wasm.sha256}`,
     );
   }
+
+  return { jsBytes, wasmBytes };
 }
 
 function assertHelloMatchesManifest(
@@ -744,8 +748,10 @@ async function loadBng3ModuleClient(
   const wasmUrl = resolveLocateFilePath(wasmFilename, options?.baseUrl);
 
   const manifest = options?.verifyManifest === false ? null : (options?.manifest ?? activeManifest);
+  let verifiedWasmBytes: Uint8Array | null = null;
   if (manifest) {
-    await verifyAssetDigests(moduleKind, jsUrl, wasmUrl, manifest);
+    const verified = await verifyAssetDigests(moduleKind, jsUrl, wasmUrl, manifest);
+    verifiedWasmBytes = verified.wasmBytes;
   }
 
   let moduleLike: unknown;
@@ -759,9 +765,49 @@ async function loadBng3ModuleClient(
   }
 
   const factory = extractFactoryExport(moduleLike, moduleKind);
-  const client = await Bng3HostClient.create(moduleKind, factory, {
-    locateFile: (filePath: string) => (filePath.endsWith('.wasm') ? wasmUrl : filePath),
-  });
+  const locateFile = (filePath: string) => (filePath.endsWith('.wasm') ? wasmUrl : filePath);
+  let client: Bng3HostClient;
+  if (verifiedWasmBytes) {
+    // Instantiate directly from the exact SHA-256-verified WASM bytes so Emscripten does not
+    // fetch/read the 2+ MB .wasm binary a second time (and eliminates any TOCTOU window).
+    const wasmBytesBuffer =
+      verifiedWasmBytes.byteOffset === 0 &&
+      verifiedWasmBytes.byteLength === verifiedWasmBytes.buffer.byteLength
+        ? (verifiedWasmBytes.buffer as ArrayBuffer)
+        : (verifiedWasmBytes.buffer.slice(
+            verifiedWasmBytes.byteOffset,
+            verifiedWasmBytes.byteOffset + verifiedWasmBytes.byteLength,
+          ) as ArrayBuffer);
+    let rejectInstantiation: ((reason?: unknown) => void) | null = null;
+    const instantiationFailure = new Promise<never>((_, reject) => {
+      rejectInstantiation = reject;
+    });
+    const createPromise = Bng3HostClient.create(moduleKind, factory, {
+      locateFile,
+      instantiateWasm: (
+        imports: WebAssembly.Imports,
+        receiveInstance: (instance: WebAssembly.Instance, module?: WebAssembly.Module) => void,
+      ) => {
+        WebAssembly.instantiate(wasmBytesBuffer, imports).then(
+          (result) => {
+            receiveInstance(result.instance, result.module);
+          },
+          (err) => {
+            rejectInstantiation?.(
+              new Error(
+                `Failed to instantiate verified BNG3 WASM '${moduleKind}': ${err instanceof Error ? err.message : String(err)}`,
+                { cause: err },
+              ),
+            );
+          },
+        );
+        return {};
+      },
+    });
+    client = await Promise.race([createPromise, instantiationFailure]);
+  } else {
+    client = await Bng3HostClient.create(moduleKind, factory, { locateFile });
+  }
 
   const hello = client.hello();
   try {

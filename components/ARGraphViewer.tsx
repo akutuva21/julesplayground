@@ -356,25 +356,25 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 gap-2">
-      <div role="toolbar" aria-label="Atom-rule graph controls" className="flex flex-col gap-1 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700 shadow-sm">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-xs text-slate-500 dark:text-slate-300 mr-1">Layout:</span>
-          <Button variant={activeLayout === 'hierarchical' ? 'primary' : 'subtle'} onClick={() => runLayout('hierarchical')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Hierarchical (yED-like)">
+      <div role="toolbar" aria-label="Atom-rule graph controls" className="flex flex-col gap-1 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div role="group" aria-label="Graph layout" className="flex flex-wrap items-center gap-1">
+          <span className="text-xs text-slate-600 dark:text-slate-300 mr-1">Layout:</span>
+          <Button variant={activeLayout === 'hierarchical' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'hierarchical'} onClick={() => runLayout('hierarchical')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Hierarchical (yED-like)">
             {isLayoutRunning && activeLayout === 'hierarchical' ? <LoadingSpinner className="w-3 h-3" /> : '↓ Hier'}
           </Button>
-          <Button variant={activeLayout === 'cose' ? 'primary' : 'subtle'} onClick={() => runLayout('cose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Force-Directed (Standard)">
+          <Button variant={activeLayout === 'cose' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'cose'} onClick={() => runLayout('cose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Force-Directed (Standard)">
             {isLayoutRunning && activeLayout === 'cose' ? <LoadingSpinner className="w-3 h-3" /> : '⚡ Cose'}
           </Button>
-          <Button variant={activeLayout === 'fcose' ? 'primary' : 'subtle'} onClick={() => runLayout('fcose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Fast Compound Force-Directed">
+          <Button variant={activeLayout === 'fcose' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'fcose'} onClick={() => runLayout('fcose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Fast Compound Force-Directed">
             {isLayoutRunning && activeLayout === 'fcose' ? <LoadingSpinner className="w-3 h-3" /> : '✨ Smart'}
           </Button>
-          <Button variant={activeLayout === 'grid' ? 'primary' : 'subtle'} onClick={() => runLayout('grid')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Grid Layout">
+          <Button variant={activeLayout === 'grid' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'grid'} onClick={() => runLayout('grid')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Grid Layout">
             {isLayoutRunning && activeLayout === 'grid' ? <LoadingSpinner className="w-3 h-3" /> : '▦ Grid'}
           </Button>
-          <Button variant={activeLayout === 'concentric' ? 'primary' : 'subtle'} onClick={() => runLayout('concentric')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Concentric Rings">
+          <Button variant={activeLayout === 'concentric' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'concentric'} onClick={() => runLayout('concentric')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Concentric Rings">
             {isLayoutRunning && activeLayout === 'concentric' ? <LoadingSpinner className="w-3 h-3" /> : '◎ Rings'}
           </Button>
-          <Button variant={activeLayout === 'breadthfirst' ? 'primary' : 'subtle'} onClick={() => runLayout('breadthfirst')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Breadth-first Tree">
+          <Button variant={activeLayout === 'breadthfirst' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'breadthfirst'} onClick={() => runLayout('breadthfirst')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Breadth-first Tree">
             {isLayoutRunning && activeLayout === 'breadthfirst' ? <LoadingSpinner className="w-3 h-3" /> : '⊢ Tree'}
           </Button>
         </div>
@@ -382,17 +382,20 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
           <Button variant="subtle" onClick={() => cyRef.current?.fit()} className="text-xs h-6 px-2">Fit</Button>
           <Button variant="subtle" onClick={() => runLayout()} disabled={isLayoutRunning} className="text-xs h-6 px-2">Redo</Button>
           <div className="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-1" />
-          <span className="text-xs text-slate-500 dark:text-slate-300">Export:</span>
+          <span className="text-xs text-slate-600 dark:text-slate-300">Export:</span>
           <Button variant="subtle" onClick={() => {
-            const blob = cyRef.current?.png({ output: 'blob', scale: 2, full: true }) as Blob;
+            const blob = cyRef.current?.png({ output: 'blob', scale: 2, full: true }) as Blob | undefined;
+            if (!blob) return;
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a'); a.href = url; a.download = 'regulatory_graph.png'; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 0);
           }} className="text-xs h-6 px-2">PNG</Button>
           <Button variant="subtle" onClick={() => {
              const graphml = exportArGraphToGraphML(arGraph);
              const blob = new Blob([graphml], { type: 'application/xml;charset=utf-8' });
              const url = URL.createObjectURL(blob);
              const a = document.createElement('a'); a.href = url; a.download = 'regulatory_graph.graphml'; a.click();
+             setTimeout(() => URL.revokeObjectURL(url), 0);
           }} className="text-xs h-6 px-2" title="Export for yED Graph Editor">yED</Button>
         </div>
       </div>
