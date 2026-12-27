@@ -14,6 +14,7 @@ import { Dropdown, DropdownItem } from '../ui/Dropdown';
 import { XIcon } from '../icons/XIcon';
 import { SettingsIcon } from '../icons/SettingsIcon';
 import { SearchIcon } from '../icons/SearchIcon';
+import { validateAndNormalizeModelUrl } from '../../src/utils/remoteModelUrl';
 
 const FilePlusIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -84,7 +85,7 @@ interface FileNavigatorProps {
   onImportZip: (file: File) => Promise<void>;
   onApplyRecoveryDraft: (draft: RecoveryDraft) => Promise<void>;
   onDismissRecoveryDraft: (draft: RecoveryDraft) => Promise<void>;
-  onOpenFromUrl: (url: string) => Promise<void>;
+  onOpenFromUrl: (url: string) => Promise<string | void>;
   onUpdateSettings: (partial: Partial<WorkspaceSettings>) => void;
 }
 
@@ -178,6 +179,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
   const [bnglOnly, setBnglOnly] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [urlInput, setUrlInput] = useState('');
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [isOpeningUrl, setIsOpeningUrl] = useState(false);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -237,11 +239,24 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
   const handleSubmitOpenUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = urlInput.trim();
-    if (!trimmed) return;
+    const validation = validateAndNormalizeModelUrl(trimmed);
+    if (!validation.ok) {
+      setUrlError(validation.error);
+      return;
+    }
+    setUrlError(null);
     setIsOpeningUrl(true);
     try {
-      await onOpenFromUrl(trimmed);
-      setUrlInput('');
+      const errorMessage = await onOpenFromUrl(trimmed);
+      if (typeof errorMessage === 'string' && errorMessage.trim()) {
+        setUrlError(errorMessage);
+      } else {
+        setUrlInput('');
+        setUrlError(null);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setUrlError(msg || 'Could not open URL.');
     } finally {
       setIsOpeningUrl(false);
     }
@@ -648,7 +663,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
           </div>
 
           {/* Open from URL (yEd Live-inspired: e.g. raw GitHub BNGL link) */}
-          <form onSubmit={handleSubmitOpenUrl} className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
+          <form onSubmit={handleSubmitOpenUrl} noValidate className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
             <label htmlFor="workspace-open-url" className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
               Open From URL
             </label>
@@ -657,14 +672,31 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                 id="workspace-open-url"
                 type="url"
                 value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  if (urlError) setUrlError(null);
+                }}
+                aria-invalid={Boolean(urlError) || undefined}
                 placeholder="https://raw.githubusercontent.com/…/model.bngl"
-                className="flex-1 min-w-0 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
+                className={`flex-1 min-w-0 rounded border bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs focus:border-teal-500 focus:outline-none ${
+                  urlError ? 'border-rose-400 dark:border-rose-500' : 'border-slate-200 dark:border-slate-700'
+                }`}
               />
-              <Button type="submit" variant="subtle" disabled={isOpeningUrl || !urlInput.trim()} className="h-7 px-2 text-xs shrink-0">
+              <Button
+                type="submit"
+                variant="subtle"
+                disabled={isOpeningUrl || !urlInput.trim()}
+                title={!urlInput.trim() ? 'Enter an http:// or https:// URL to a .bngl file' : 'Fetch and open model from URL'}
+                className="h-7 px-2 text-xs shrink-0"
+              >
                 {isOpeningUrl ? '…' : 'Open'}
               </Button>
             </div>
+            {urlError && (
+              <p role="alert" className="text-[11px] leading-snug text-rose-600 dark:text-rose-400">
+                {urlError}
+              </p>
+            )}
           </form>
 
           {/* Recent Workspaces */}

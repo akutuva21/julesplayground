@@ -192,6 +192,18 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     [validationErrors],
   );
   const hasValidationError = validationMessages.length > 0;
+  const runDisabledReason = useMemo(() => {
+    if (parameterOptions.length === 0) {
+      return 'This model has no named parameters in a "begin parameters" block. Add a named parameter to run bifurcation analysis.';
+    }
+    if (!selectedParam) {
+      return 'Select a continuation parameter before running bifurcation analysis.';
+    }
+    if (hasValidationError) {
+      return validationMessages[0];
+    }
+    return undefined;
+  }, [hasValidationError, parameterOptions.length, selectedParam, validationMessages]);
   const startValue = Number(startValueInput.trim());
   const endValue = Number(endValueInput.trim());
   const maxSteps = Number(maxStepsInput.trim());
@@ -496,9 +508,12 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             <Select
               id="bif-cont-param"
               value={selectedParam}
+              disabled={parameterOptions.length === 0}
               onChange={(e) => setSelectedParam(e.target.value)}
             >
-              <option value="">Select parameter...</option>
+              <option value="">
+                {parameterOptions.length === 0 ? 'No named parameters in model' : 'Select parameter...'}
+              </option>
               {parameterOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
           </div>
@@ -571,7 +586,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             <Button
               onClick={handleRunContinuation}
               disabled={isRunning || !selectedParam || hasValidationError}
-              title={hasValidationError ? validationMessages[0] : undefined}
+              title={runDisabledReason}
             >
               {isRunning && <LoadingSpinner className="w-4 h-4 mr-2" />}
               {isRunning ? 'Running Continuation...' : 'Run Continuation'}
@@ -581,12 +596,12 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             )}
           </div>
         </div>
-        {hasValidationError && (
+        {(hasValidationError || parameterOptions.length === 0 || !selectedParam) && (
           <div
             role="alert"
             className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
           >
-            {validationMessages.join(' ')}
+            {hasValidationError ? validationMessages.join(' ') : runDisabledReason}
           </div>
         )}
       </Card>

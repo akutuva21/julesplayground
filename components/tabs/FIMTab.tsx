@@ -319,6 +319,14 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
     });
   }, [completedModelSource, model, result]);
 
+  const runDisabledReason = !model
+    ? 'Parse a model to run Local Sensitivity Analysis.'
+    : parameterNames.length === 0
+      ? 'This model has no named parameters in a "begin parameters" block. Add at least one parameter to run Local Sensitivity Analysis.'
+      : selected.length === 0
+        ? 'Select at least one parameter below to run Local Sensitivity Analysis.'
+        : undefined;
+
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-indigo-400/60 bg-gradient-to-r from-slate-900 via-indigo-900 to-slate-800 text-indigo-50 shadow-lg">
@@ -356,6 +364,7 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
               <Button
                 onClick={() => void handleCompute()}
                 disabled={isComputing || !model || selected.length === 0}
+                title={runDisabledReason}
                 className="w-full"
               >
                 {isComputing ? 'Computing...' : '🎯 Run Local Sensitivity Analysis'}
@@ -366,9 +375,9 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
                 </Button>
               )}
             </div>
-            {model && selected.length === 0 && (
+            {runDisabledReason && (
               <p className="text-xs text-amber-200" role="status">
-                Select at least one parameter below to run Local Sensitivity Analysis.
+                {runDisabledReason}
               </p>
             )}
             <div className="rounded-lg border border-indigo-500/30 bg-indigo-900/30 p-3 text-xs text-indigo-200/80">
@@ -384,10 +393,22 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
             <div className="flex items-center justify-between">
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">Parameters</label>
               <div className="flex gap-3">
-                <button type="button" onClick={() => setSelected(parameterNames.slice())} className="text-xs text-blue-600 dark:text-blue-400 hover:underline">
+                <button
+                  type="button"
+                  disabled={parameterNames.length === 0}
+                  title={parameterNames.length === 0 ? 'No named parameters available to select.' : undefined}
+                  onClick={() => setSelected(parameterNames.slice())}
+                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+                >
                   Select all
                 </button>
-                <button type="button" onClick={() => setSelected([])} className="text-xs text-blue-600 dark:text-blue-400 hover:underline">
+                <button
+                  type="button"
+                  disabled={selected.length === 0}
+                  title={selected.length === 0 ? 'No parameters are currently selected.' : undefined}
+                  onClick={() => setSelected([])}
+                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+                >
                   Clear
                 </button>
               </div>
@@ -397,12 +418,18 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
               aria-label="Parameters to include"
               className="mt-1 h-40 overflow-auto rounded border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900"
             >
-              {parameterNames.map((p) => (
-                <label key={p} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-sm text-slate-700 dark:text-slate-200">
-                  <input type="checkbox" checked={selected.includes(p)} onChange={() => toggleParam(p)} />
-                  <span className="truncate">{p}</span>
-                </label>
-              ))}
+              {parameterNames.length === 0 ? (
+                <div className="p-2 text-xs text-slate-500 dark:text-slate-400">
+                  No named parameters found in this model. Add parameters in a <code className="font-mono">begin parameters</code> block to analyze local sensitivity.
+                </div>
+              ) : (
+                parameterNames.map((p) => (
+                  <label key={p} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-sm text-slate-700 dark:text-slate-200">
+                    <input type="checkbox" checked={selected.includes(p)} onChange={() => toggleParam(p)} />
+                    <span className="truncate">{p}</span>
+                  </label>
+                ))
+              )}
             </div>
             <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">Selected: {selected.length} / {parameterNames.length}</div>
           </div>
@@ -415,7 +442,11 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
               <span className="text-sm text-slate-600 dark:text-slate-400">Use log-parameter sensitivities (d/d ln p)</span>
             </label>
             <div className="flex gap-2">
-              <Button onClick={() => void handleCompute()} disabled={isComputing || !model || selected.length === 0}>
+              <Button
+                onClick={() => void handleCompute()}
+                disabled={isComputing || !model || selected.length === 0}
+                title={runDisabledReason}
+              >
                 {isComputing ? 'Computing...' : 'Run Local Sensitivity Analysis'}
               </Button>
               {isComputing && <Button variant="danger" onClick={handleCancel}>Cancel</Button>}

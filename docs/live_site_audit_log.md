@@ -331,3 +331,43 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 - **[LOW / Live Deploy Lag]** Live GitHub Pages still reflects pre-`#1214`/`#1218` builds for `ShareModal` `Escape`/`role="dialog"`, Explorer-open `Auto-Generate` clipping in inference tabs, and `ComparisonPanel`/`VersionHistoryTab` disabled hints; all are already fixed on `origin/main` or stacked base `fix/live-audit-2026-12-25` (`#1218`).
 - **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
 - **[LOW / Upstream BNG3 WASM]** `0` uncaught `pageerror`s occurred across all live-site and local preview verification scripts.
+
+---
+
+## 2026-12-27
+
+- **Live target:** `https://ruleworld.github.io/bngplayground/`
+- **Local verification base:** `fix/live-audit-2026-12-26` (`85f1ecb0`, PR `#1225`), deduplicated against open PRs `#1215`, `#1216`, `#1217`, `#1218`, `#1222`, `#1223`, `#1224`, `#1225`, `#1226`, `#1231`, `#1232`.
+- **Random models tested (plus default `AB`, zero-parameter, multi-stage, and broken/empty inputs):**
+  1. `AB` (default starter ODE model; tested empty editor, broken rule `A() -> B() ???`, all 6 editor exports `BNGL`/`SBML`/`SED-ML`/`OMEX`/`NET`/`ODE`, Time Courses `Current View` ZIP via `jszip`, Share URL round-trip in a fresh browser tab, Parameter Scan edge cases, and all 18 Analysis tabs).
+  2. `Tse 2015` (*Random NFsim/stochastic roulette*) — loaded, parsed, simulated cleanly (`0` alerts).
+  3. `Blinov 2006` (*Random Published/Signaling roulette*) — loaded, parsed, simulated cleanly.
+  4. `Suderman 2013` (*Random Tutorial roulette* — unbounded polymerization network) — exposed opaque `"Failed to export ODE/NET file. Check console for details."` toasts when finite network generation hit `std::bad_alloc`.
+  5. Synthetic `X() -> Y() k_xy` model (verified stale-result clearing across `Steady State`, `Local Sensitivity`, and `Parameter Scan` after switching from `AB`) and synthetic zero-parameter model (`A() -> B() 0.1`, exposing zero-parameter dead-ends in `Bifurcation Analysis` and `Local Sensitivity`).
+- **Controls & tabs audited (`1280x800` normal + Explorer-open cramped check — `0` uncaught `pageerror`s):**
+  - **Header & modals:** Code / Designer Mode, Explorer toggle, inline rename (blank + custom), Share modal (plus live URL round-trip restore), BNGL Syntax Guide, About BNG Playground, Contact Us, light/dark theme toggle.
+  - **Editor toolbar & exports:** Models gallery (categories + search), Format, Parse, Run, Options popover, Parameter Sliders, all 6 Editor exports (`AB.bngl`, `AB.sbml`, `AB.sedml`, `AB.omex`, `AB.net`, `AB.ode`, plus disabled-state check after syntax error).
+  - **Time Courses & Network:** Zoom/Reset View, X/Y linear-log scales, Export modal (`Current View` ZIP verified via `jszip`: `manifest.json`, `README.md`, `current-view.csv`, `current-view.svg`), Network (`Contact Map`, `Regulatory`, `Rules`, `Influence`, `Analysis`).
+  - **All 18 Analysis dropdown tabs (pre-sim + post-sim + zero-param + Explorer-open):** Parameter Scan (`Start > End`, `Steps = 0/1`, `Log + <=0`, blank start), Local Sensitivity (FIM), Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory, Trajectory Explorer (3-trajectory ensemble), Flux Analysis, Rule Cartoons, What-If Compare, Verification (add constraint + run), Model Explorer, Jupyter Export (`model_analysis.ipynb`, 533 lines verified), Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Created Browser Project (`BeginnerProject`), tweaked `T End = 77`, closed project, reopened from Recent Projects and confirmed `T End = 77` persisted, and tested `Open From URL` with malformed and non-BNGL URLs.
+
+### Findings Fixed in This PR
+
+1. **[HIGH / Beginner UX & Input Safety] Explorer `Open From URL` silently dead-clicks on invalid URLs, erases the user's URL on fetch failure, and silently loads HTML web pages (such as GitHub `blob` pages or SPA 404 fallbacks) into the BNGL editor**
+   - **Repro:** Open `Explorer` -> enter `"not-a-valid-url"` in `Open From URL` and click `Open` -> native HTML5 `<input type="url">` validation cancels `onSubmit` with zero accessible inline `role="alert"`. Enter an unreachable/HTML URL (e.g. a GitHub `blob` URL or missing `.bngl` path returning SPA `index.html`) -> `handleOpenFromUrl` swallows failures without signaling `FileNavigator`, wiping `urlInput` back to `""` (or loading raw HTML into the editor and claiming success).
+   - **Fix:** Added pure URL/response helpers in `src/utils/remoteModelUrl.ts` (`validateAndNormalizeModelUrl` with automatic `github.com/.../blob/...` → `raw.githubusercontent.com/...` normalization, `validateRemoteModelResponse` rejecting empty and `text/html` / `<!DOCTYPE html>` payloads, and `formatRemoteFetchError` translating network/CORS `TypeError`s). Updated `App.tsx` `handleOpenFromUrl` to return error messages and `components/workspace/FileNavigator.tsx` (`noValidate` form, inline `role="alert"`, `aria-invalid`, disabled tooltip, and preserving `urlInput` until a fetch succeeds).
+2. **[HIGH / Beginner UX] Editor `Export` hides real failure causes behind `"Failed to export ODE/NET file. Check console for details."` (and bare `"Failed to export SBML."`) and disables Export menu items with zero tooltip**
+   - **Repro:** Trigger an export failure on `Export ODE`, `Export NET`, or `Export SBML` (e.g. `Suderman 2013` network-gen OOM or an unparsed syntax typo in the editor) -> status alert discards the actionable BNG3 error and shows `"Failed to export ODE file. Check console for details."` or `"Failed to export SBML."`. When a model fails to parse (`modelExists === false`), all 5 model-dependent Export menu items disable with `title={null}`.
+   - **Fix:** Added `formatExportErrorMessage` in `services/simulationErrorFormatter.ts` and wired it uniformly across `handleExportSBML`, `handleExportNET`, `handleExportODE`, `handleExportSedML`, and `handleExportOMEX` in `App.tsx` so beginners see the exact engine reason instead of `"Check console for details."`. Added plain-English disabled `title` tooltips to all 6 `DropdownItem` entries in `components/EditorPanel.tsx`.
+3. **[HIGH / Beginner UX] Zero-parameter & disabled-button dead-ends in `BifurcationTab`, `FIMTab` (`Local Sensitivity`), and `ParameterScanTab`**
+   - **Repro:** Parse a valid model with numeric reaction rates and no `begin parameters` block (`A() -> B() 0.1`):
+     - `Analysis -> Bifurcation Analysis`: `Run Continuation` disables with `title={null}` and `0` alerts/hints explaining why.
+     - `Analysis -> Local Sensitivity`: both `Run Local Sensitivity Analysis` buttons disable with `title={null}`, the status text misleadingly tells the user `"Select at least one parameter below"`, and the parameter list box is blank.
+     - `Analysis -> Parameter Scan`: entering invalid scan settings (`Scan points = 0`) disables `Run Scan` with `title={null}`.
+   - **Fix:** Added plain-English `runDisabledReason` tooltips and inline guidance for zero-parameter / unselected-parameter states in `components/tabs/BifurcationTab.tsx` and `components/tabs/FIMTab.tsx` (including an explicit empty-list state and disabled `Select all`/`Clear` buttons in `FIMTab`), and wired the active validation error onto `Run Scan`'s `title` in `components/tabs/ParameterScanTab.tsx`.
+
+### Remaining Non-Blocking Observations
+
+- **[MEDIUM / RuleHub Data]** `Mitra 2019` gallery fixture continues to fail parse with `Unknown parameter dependency 'kp1__FREE' referenced by 'kp1'` (RuleHub upstream model fixture, out of scope for BNG Playground repo edits).
+- **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
+- **[LOW / Upstream BNG3 WASM]** `0` uncaught `pageerror`s occurred across all live-site and local preview verification runs.

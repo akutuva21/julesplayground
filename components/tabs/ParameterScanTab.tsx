@@ -1072,7 +1072,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             {isRunning && (
               <Button variant="danger" onClick={() => cancelActiveScan('Parameter scan cancelled by user.')}>Cancel Scan</Button>
             )}
-            <Button onClick={handleRunScan} disabled={isRunning || !canRunScan()}>
+            <Button
+              onClick={handleRunScan}
+              disabled={isRunning || !canRunScan()}
+              title={!canRunScan() ? (scanValidation.errors[0] ?? 'Fix the highlighted scan settings before running.') : undefined}
+            >
               {isRunning ? 'Running…' : 'Run Scan'}
             </Button>
           </div>

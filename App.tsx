@@ -16,7 +16,12 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
 import { useWorkspace } from './src/hooks/useWorkspace';
 import { isBnglFile } from './services/workspace/types';
-import { formatSimulationErrorMessage } from './services/simulationErrorFormatter';
+import { formatExportErrorMessage, formatSimulationErrorMessage } from './services/simulationErrorFormatter';
+import {
+  formatRemoteFetchError,
+  validateAndNormalizeModelUrl,
+  validateRemoteModelResponse,
+} from './src/utils/remoteModelUrl';
 
 const AboutModal = lazy(() => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })));
 const SimulationModal = lazy(() => import('./components/SimulationModal'));
@@ -916,26 +921,35 @@ function App() {
     setStatus({ type: 'success', message: 'Project ZIP exported.' });
   }, [workspace.manager, workspace.snapshot.workspace]);
 
-  const handleOpenFromUrl = useCallback(async (rawUrl: string) => {
+  const handleOpenFromUrl = useCallback(async (rawUrl: string): Promise<string | undefined> => {
+    const validated = validateAndNormalizeModelUrl(rawUrl);
+    if (!validated.ok) {
+      setStatus({ type: 'error', message: `Could not open URL: ${validated.error}` });
+      return validated.error;
+    }
     try {
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        throw new Error('Only http(s) URLs are supported.');
-      }
-      const res = await fetch(parsed.toString());
+      const res = await fetch(validated.url);
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} fetching URL`);
+        const msg = `HTTP ${res.status} fetching URL`;
+        setStatus({ type: 'error', message: `Could not open URL: ${msg}` });
+        return msg;
       }
       const text = await res.text();
-      const fileName = parsed.pathname.split('/').pop() || 'remote_model.bngl';
+      const bodyCheck = validateRemoteModelResponse(res.headers.get('content-type'), text);
+      if (!bodyCheck.ok) {
+        setStatus({ type: 'error', message: `Could not open URL: ${bodyCheck.error}` });
+        return bodyCheck.error;
+      }
       workspace.manager.openScratchTab({
-        title: fileName,
+        title: validated.fileName,
         content: text,
       });
-      setStatus({ type: 'success', message: `Loaded "${fileName}" from URL.` });
+      setStatus({ type: 'success', message: `Loaded "${validated.fileName}" from URL.` });
+      return undefined;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = formatRemoteFetchError(err);
       setStatus({ type: 'error', message: `Could not open URL: ${message}` });
+      return message;
     }
   }, [workspace.manager]);
 
@@ -1221,7 +1235,7 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'SBML export generated.' });
     } catch (e) {
-      setStatus({ type: 'error', message: 'Failed to export SBML.' });
+      setStatus({ type: 'error', message: formatExportErrorMessage('SBML', e) });
       console.warn('SBML export failed', e);
     }
   };
@@ -1244,7 +1258,7 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'NET export generated.' });
     } catch (e) {
-      setStatus({ type: 'error', message: 'Failed to export NET file. Check console for details.' });
+      setStatus({ type: 'error', message: formatExportErrorMessage('NET file', e) });
       console.error('NET export failed:', e);
     }
   };
@@ -1271,7 +1285,7 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'ODE (.ode) export generated.' });
     } catch (e) {
-      setStatus({ type: 'error', message: 'Failed to export ODE file. Check console for details.' });
+      setStatus({ type: 'error', message: formatExportErrorMessage('ODE file', e) });
       console.error('ODE export failed:', e);
     }
   };
@@ -1305,8 +1319,7 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'SED-ML export generated.' });
     } catch (e) {
-      const detail = e instanceof Error && e.message ? ` ${e.message}` : '';
-      setStatus({ type: 'error', message: `Failed to export SED-ML.${detail}` });
+      setStatus({ type: 'error', message: formatExportErrorMessage('SED-ML', e) });
       console.warn('SED-ML export failed', e);
     }
   };
@@ -1346,8 +1359,7 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'OMEX export generated.' });
     } catch (e) {
-      const detail = e instanceof Error && e.message ? ` ${e.message}` : '';
-      setStatus({ type: 'error', message: `Failed to export OMEX.${detail}` });
+      setStatus({ type: 'error', message: formatExportErrorMessage('OMEX', e) });
       console.warn('OMEX export failed', e);
     }
   };

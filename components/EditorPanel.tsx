@@ -408,12 +408,48 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
                 <ChevronDownIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" />
               </Button>
             }>
-              <DropdownItem onClick={() => onExportBNGL?.()} disabled={!code?.trim()}>Export BNGL</DropdownItem>
-              <DropdownItem onClick={() => onExportSBML?.()} disabled={!modelExists}>Export SBML</DropdownItem>
-              <DropdownItem onClick={() => onExportSedML?.()} disabled={!modelExists}>Export SED-ML</DropdownItem>
-              <DropdownItem onClick={() => onExportOMEX?.()} disabled={!modelExists}>Export OMEX</DropdownItem>
-              <DropdownItem onClick={() => onExportNET?.()} disabled={!modelExists}>Export NET</DropdownItem>
-              <DropdownItem onClick={() => onExportODE?.()} disabled={!modelExists}>Export ODE</DropdownItem>
+              <DropdownItem
+                onClick={() => onExportBNGL?.()}
+                disabled={!code?.trim()}
+                title={!code?.trim() ? 'Enter BNGL code in the editor to export.' : undefined}
+              >
+                Export BNGL
+              </DropdownItem>
+              <DropdownItem
+                onClick={() => onExportSBML?.()}
+                disabled={!modelExists}
+                title={!modelExists ? 'Parse a valid model first to export SBML.' : undefined}
+              >
+                Export SBML
+              </DropdownItem>
+              <DropdownItem
+                onClick={() => onExportSedML?.()}
+                disabled={!modelExists}
+                title={!modelExists ? 'Parse a valid model first to export SED-ML.' : undefined}
+              >
+                Export SED-ML
+              </DropdownItem>
+              <DropdownItem
+                onClick={() => onExportOMEX?.()}
+                disabled={!modelExists}
+                title={!modelExists ? 'Parse a valid model first to export OMEX.' : undefined}
+              >
+                Export OMEX
+              </DropdownItem>
+              <DropdownItem
+                onClick={() => onExportNET?.()}
+                disabled={!modelExists}
+                title={!modelExists ? 'Parse a valid model first to export NET.' : undefined}
+              >
+                Export NET
+              </DropdownItem>
+              <DropdownItem
+                onClick={() => onExportODE?.()}
+                disabled={!modelExists}
+                title={!modelExists ? 'Parse a valid model first to export ODE.' : undefined}
+              >
+                Export ODE
+              </DropdownItem>
             </Dropdown>
 
             <Button
