@@ -995,12 +995,18 @@ if (typeof ctx.addEventListener === 'function') {
                     }
                   : undefined;
 
+              const includeFunctions =
+                options.print_functions !== undefined
+                  ? Boolean(options.print_functions)
+                  : mode === 'authored' && phases.some((ph) => ph.print_functions === true);
+
               const actionParams = {
                 sourceName: model.name ?? 'inline.bngl',
                 mode,
                 ...(phaseOptions ? { phaseOptions } : {}),
                 includeSpeciesData: options.includeSpeciesData ?? false,
                 includeExpandedNetwork: options.includeExpandedNetwork ?? false,
+                ...(includeFunctions ? { includeFunctions: true } : {}),
                 ...(options.recordFirings !== undefined ? { recordFirings: options.recordFirings } : {}),
                 ...(options.maxFiringEvents !== undefined ? { maxFiringEvents: options.maxFiringEvents } : {}),
                 ...(options.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
@@ -1253,6 +1259,9 @@ if (typeof ctx.addEventListener === 'function') {
               : {}),
             ...(typeof p.includeExpandedNetwork === 'boolean'
               ? { includeExpandedNetwork: p.includeExpandedNetwork }
+              : {}),
+            ...(typeof p.includeFunctions === 'boolean'
+              ? { includeFunctions: p.includeFunctions }
               : {}),
             ...(typeof p.recordFirings === 'boolean'
               ? { recordFirings: p.recordFirings }

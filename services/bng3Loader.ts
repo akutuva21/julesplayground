@@ -850,9 +850,11 @@ function readColumnMajorRows(
 export function mapHostResponseToSimulationResults(
   response: NfRunResponse | SessionRunActionsResponse,
   buffers: Map<string, Bng3DecodedBuffer>,
+  options?: { includeFunctions?: boolean },
 ): Bng3SimulationResults {
   const timeDesc = getBufferDescriptor(response, 'time');
   const obsDesc = getBufferDescriptor(response, 'observables');
+  const fnDesc = options?.includeFunctions ? getBufferDescriptor(response, 'functions') : undefined;
   const spDesc = getBufferDescriptor(response, 'species');
   const firingDesc = getBufferDescriptor(response, 'firing_log');
 
@@ -873,6 +875,24 @@ export function mapHostResponseToSimulationResults(
     rowCount > 0
       ? readColumnMajorRows(obsArr, rowCount, obsCols, obsNames, timeArr)
       : [];
+
+  const fnBuf = fnDesc ? buffers.get('functions') : undefined;
+  if (fnDesc && fnBuf instanceof Float64Array && fnDesc.cols > 0 && fnDesc.rows === rowCount) {
+    const fnNames =
+      fnDesc.headers && fnDesc.headers.length > 0
+        ? fnDesc.headers
+        : Array.from({ length: fnDesc.cols }, (_, idx) => `func_${idx}`);
+    const existingCols = new Set(headers);
+    for (let c = 0; c < fnDesc.cols; c++) {
+      const name = fnNames[c];
+      if (!name || UNSAFE_KEYS.has(name) || existingCols.has(name)) continue;
+      existingCols.add(name);
+      headers.push(name);
+      for (let r = 0; r < rowCount; r++) {
+        setRowField(data[r], name, fnBuf[c * rowCount + r]);
+      }
+    }
+  }
 
   let speciesHeaders: string[] | undefined;
   let speciesData: Record<string, number>[] | undefined;
@@ -1098,6 +1118,7 @@ export interface RunFiniteActionsParams {
   phaseOptions?: FinitePhaseOptions;
   includeSpeciesData?: boolean;
   includeExpandedNetwork?: boolean;
+  includeFunctions?: boolean;
   recordFirings?: boolean;
   maxFiringEvents?: number;
   maxEvents?: number;
@@ -1263,7 +1284,17 @@ export async function runFiniteActionsWithSession(
     throw new Error(formatBng3HostError(resp));
   }
 
-  return mapHostResponseToSimulationResults(resp, callResult.buffers);
+  const includeFunctions =
+    params.includeFunctions ?? (params.phaseOptions?.print_functions === true);
+  return mapHostResponseToSimulationResults(resp, callResult.buffers, { includeFunctions });
+}
+
+function hasAuthoredPrintFunctions(bnglSource: string): boolean {
+  const uncommented = bnglSource
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, ''))
+    .join('\n');
+  return /\bprint_functions\s*=>\s*(?:1|true)\b/i.test(uncommented);
 }
 
 const FINITE_ONE_PHASE_MODEL_SUBBLOCK_START =
@@ -1347,8 +1378,19 @@ export async function runFiniteActionsWithBng3(
   }
 
   const sessionHandle = opened.session_handle;
+  const includeFunctions =
+    params.includeFunctions !== undefined
+      ? params.includeFunctions
+      : params.phaseOptions?.print_functions !== undefined
+        ? params.phaseOptions.print_functions
+        : params.mode !== 'one_phase' && hasAuthoredPrintFunctions(params.bnglSource);
   try {
-    return await runFiniteActionsWithSession(client, sessionHandle, params, loadOptions);
+    return await runFiniteActionsWithSession(
+      client,
+      sessionHandle,
+      { ...params, includeFunctions },
+      loadOptions,
+    );
   } finally {
     client.releaseHandle(sessionHandle);
   }
