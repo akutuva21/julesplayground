@@ -11,7 +11,7 @@ import {
 } from 'recharts';
 import { BNGLModel, SimulationResults, SimulationOptions } from '../../types';
 import { resolveSimulationControlDefaults } from '../SimulationControls';
-import { resolveAutoMethod } from '../../services/bngl/simulationOptions';
+import { MAX_SIMULATION_SEED, resolveAutoMethod } from '../../services/bngl/simulationOptions';
 import {
     bnglWorkerPool,
     isSharedEnsembleResultsHandle,
@@ -171,8 +171,10 @@ export function validateTrajectoryExplorerConfig(input: {
     const trimmedSeed = input.seed.trim();
     if (trimmedSeed) {
         const parsedSeed = Number(trimmedSeed);
-        if (!Number.isFinite(parsedSeed) || !Number.isInteger(parsedSeed) || parsedSeed < 0) {
-            errors.seed = 'Random seed must be a non-negative whole number (or leave blank for random).';
+        // The worker pool adds the zero-based run index to the submitted seed.
+        const maxBaseSeed = MAX_SIMULATION_SEED - (errors.ensembleSize ? 0 : parsedSize - 1);
+        if (!Number.isInteger(parsedSeed) || parsedSeed < 0 || parsedSeed > maxBaseSeed) {
+            errors.seed = `Random seed must be a non-negative whole number up to ${maxBaseSeed} for this ensemble (or leave blank for random).`;
         }
     }
 
@@ -653,6 +655,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                                 value={seed}
                                 onChange={(e) => setSeed(e.target.value)}
                                 disabled={isSimulating}
+                                aria-invalid={Boolean(validationErrors.seed) || undefined}
                                 placeholder="Random"
                                 className="w-24 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 px-2 py-1 text-sm text-center"
                             />
@@ -716,6 +719,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                                     value={seed}
                                     onChange={(e) => setSeed(e.target.value)}
                                     disabled={isSimulating}
+                                    aria-invalid={Boolean(validationErrors.seed) || undefined}
                                     placeholder="Random"
                                     className="w-24 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 px-2 py-1 text-sm text-center"
                                 />

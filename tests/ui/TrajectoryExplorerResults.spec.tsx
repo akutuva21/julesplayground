@@ -119,3 +119,18 @@ it.each([1, 3])('lets users inspect all %i runs without a UMAP', async count => 
   fireEvent.click(screen.getByRole('button', { name: 'Clear selected run' }));
   expect((screen.getByLabelText('Trajectory run') as HTMLSelectElement).value).toBe('');
 });
+
+it('reserves a distinct uint32 seed for every run before sending the ensemble', async () => {
+  setup(5);
+  change('Seed', '4294967292');
+  const button = screen.getByRole('button', { name: /Run Ensemble/ });
+  fireEvent.click(button);
+  expect(runEnsemble).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toContain('4294967291');
+  change('Ensemble Size', '4');
+  await run();
+  expect(runEnsemble.mock.calls[0][1].seed).toBe(4294967292);
+  change('Seed', '9007199254740992');
+  fireEvent.click(button);
+  expect(runEnsemble).toHaveBeenCalledTimes(1);
+});
