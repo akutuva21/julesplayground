@@ -872,7 +872,7 @@ if (typeof ctx.addEventListener === 'function') {
           // Merge model action defaults only when the UI did not explicitly override them.
           options = mergeSimulationOptionsWithModelActionDefaults(options, model, effectiveMethod);
 
-          const isNF = effectiveMethod === 'nf' && !hasMixedMethods;
+          const isNF = effectiveMethod === 'nf' && (requestedExplicitMethod || !hasMixedMethods);
           const bnglSource = extractBnglSource(p, model, cachedModelId);
 
           const VERBOSE_BNGL_WORKER_DEBUG = false; // enable for extra bngl worker debug
@@ -894,7 +894,7 @@ if (typeof ctx.addEventListener === 'function') {
                 'NFsim execution via BNG3 (bng3_nf) requires original BNGL source; silent SSA/XML fallback is disabled.',
               );
             }
-            if (isNF && !hasMixedMethods) {
+            if (isNF) {
               workerVerboseLog('[Worker] Using BNG3 bng3_nf for network-free simulation');
 
               if (!model) throw new Error('Model missing for NFsim simulation');
@@ -975,8 +975,12 @@ if (typeof ctx.addEventListener === 'function') {
                 (options.atol === undefined || options.atol === singlePhase.atol) &&
                 (options.rtol === undefined || options.rtol === singlePhase.rtol) &&
                 (options.seed === undefined || options.seed === singlePhase.seed) &&
+                (options.sparse === undefined || options.sparse === singlePhase.sparse) &&
+                (options.poplevel === undefined || options.poplevel === singlePhase.poplevel) &&
+                (options.print_functions === undefined || options.print_functions === singlePhase.print_functions) &&
                 (!options.solver || options.solver === 'auto') &&
-                options.steadyState === undefined;
+                options.steadyState === undefined &&
+                options.steadyStateTolerance === undefined;
 
               const hasAuthoredActions =
                 (hasMultiStageProtocol && matchesProtocolMethod) ||
