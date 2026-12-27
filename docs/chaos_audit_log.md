@@ -314,3 +314,30 @@ Use the model above in Parameter Estimation. A read-only Worker message observer
 | Medium | Fit the exported GDAT at 50 with Nelder–Mead. The result said 51 evaluations, RMSE 1.16e-7, “Did not converge”. Change budget to 500, kf Max to 0.25 and algorithm to Differential Evolution. The old chart and export remained without a warning. | `e4dfd96c` flagged the previous fit and preserved the requested budget of 50 in the export. **Upstream limitation** — BNG3 still reports 51 evaluations for this request. The app now explicitly reports the overrun. |
 
 **Local checks.** All 17 focused tests, 1,177 fast tests, 933 full safe tests, Chromium WASM smoke, type-check, changed-file ESLint, suppression and dead-code budgets, quick build and dist verification passed (103 JS chunks, seven BNG3 artifacts). Workspace ESLint reported 167 errors outside changed files. Full Knip reported existing unused code. No budgets or existing tests changed.
+
+## 2026-12-26 · When five stochastic runs give four trajectories
+
+Seed `2026-12-26-ac56990f5bbb3c0e47bcb57e` (New York date plus 96 random bits). Python Random chose a narrow laptop, then shuffled the six categories in the order below. Chromium started at 1024 × 680 against a local Vite production preview with catalog requests fulfilled by local fixtures. Base #1222 at `157614c3`. Reviewed #1215–1218 and #1222–1225 for overlap, including #1215’s scientific-notation and reset fixes.
+
+### Journey
+
+1. **Solvers.** Used the Dec 25 binding and catalysis model (kf 0.1, kr 0.05, kcat 0.2, A0 100, B0 80, end 40, 80 steps). ODE, SSA, NFsim, PLA, PSA and Auto each drew FreeA, BoundAB and PhosA. Switched to Network during rapid reruns. Raised A0/B0 to 5,000,000/4,000,000, edited kf to 0.98 during SSA, cancelled (“Simulation cancelled.”), then undid and redid the edit. A rapid ODE rerun recovered three curves.
+2. **Tool initialization.** `npm run test:tool-init` passed ODE, SSA and NFsim. This checkout has no `test:mcp-conformance` script.
+3. **Visualizations.** Drag zoom showed 3–30, hiding a series reduced three curves to two, and toggling log scale rendered three. Inspected Contact Map, Regulatory, Rules, Influence, Network Analysis and Reaction graphs, Rule Cartoons, Model Explorer (3D showed 426 models) and Trajectory Explorer UMAP.
+4. **Persistence.** Saved SnapOne and SnapTwo and restored kf 0.1. Shared kf 0.42 survived a new page and reload. Exported BNGL (612 bytes) and SBML (4,304 bytes) and re-imported each with Run enabled. Downloaded NET, ODE and the chart’s current-view GDAT. Follow-up history diff alpha01 → beta88 showed kf 0.1 → 0.88 and PhosA_NEW → PhosA.
+5. **Analysis.** Re-imported GDAT into Parameter Estimation (81 time points, three matches). Nelder–Mead reported RMSE 1.16e-7 and the known upstream 51 evaluations for 50 requested, with the #1222 warning. Ran 1D Parameter Scan, Steady State, local sensitivity/FIM, Bifurcation and What-If Compare. Switching to the X/Y model cleared the scan curve and old labels. Tried Temporal Firing Analysis. Opened Sobol, Profile Likelihood, ABC-SMC, Flux, Verification, PK/PD and Jupyter Export without running those additional analyses.
+6. **Editor.** A slider changed both source and chart. Direct Run after editing kf to 5 changed the curve, and renaming PhosA changed the legend. Pasting malformed BNGL cleared the plot, marked lines 4, 4, 7 and 10 and disabled Run. Recovered valid code and opened Designer.
+
+The main trace showed zero page errors or failed requests. Five console errors matched deliberate syntax corruption. Five 200 ms timeouts came from probing optional textareas. Time Courses and Network with Explorer closed/open had no detected horizontal overflow. Toggled dark mode.
+
+### Targeted Chromium reproductions and rebuilt-preview results
+
+Observed outgoing Worker options and compared GDAT bytes from Export → Full result. The pinned BNG3 Host ABI declares unsigned 32-bit seeds. The ensemble pool adds the zero-based run index.
+
+| Severity | Reproduction and evidence on #1222 | Verified fix |
+|---|---|---|
+| High | In Trajectory Explorer choose SSA, size 5, seed 4294967292. Run and export. Runs 4 and 5 were identical (SHA-256 prefix `879022772`). Seed 9007199254740992 produced only three distinct worker seed values and five identical files. | `0010ab20` blocked both before dispatch, showed the maximum 4294967291 and accepted that boundary. The five files were distinct and matched the valid baseline byte for byte. |
+| High | In main simulation options set SSA Seed to 4294967295, then 4294967296 and 4294967297. All three requests completed with identical SVG path digest `5152a71412b9`. NFsim returned generic `INVALID_NUMERIC_OPTION` errors for the last two. PLA and PSA also dispatched both invalid values. | `c23abd56` named Seed and its limit in the alert. Across all four methods the eight invalid attempts sent zero simulation requests. The maximum and 149 still ran. |
+| Medium | In Trajectory Explorer run five SSA trajectories with seed 149. Change size to 50, method to PSA and end time to 7. Five UMAP points and Export remained without a settings warning. | `12e4a241` identified the previous five SSA runs, end time 40 and 80 steps. The downloaded manifest and all five GDATs matched the original run. Live scaling changes do not trigger a stale warning. |
+
+**Verification.** Six new cases failed on the base. All 38 focused tests, 1,183 fast tests, 933 full safe tests, Chromium WASM smoke, type-check, quick build, dist verification (103 JS chunks and seven BNG3 artifacts), suppression and dead-code gates passed. Changed files had zero lint errors. Workspace ESLint reported 167 errors elsewhere and full Knip listed existing debt. No test or budget was relaxed.
