@@ -399,3 +399,46 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.8s`)
 - `npm run build:quick && npm run build:verify`: PASS (`108` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-25` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-27
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-27` stacked on `perf-ux/daily-opt-2026-12-26` (`093a37a1`, PR `#1223`)
+- **Deduplication**: Avoided all files modified by open non-stack PRs `#1230`–`#1224`, `#1222`, `#1218`, `#1217`, and `#1215` (including `components/SimulationControls.tsx`, `components/ExampleGalleryModal.tsx`, `components/tabs/TemporalAnalysisTab.tsx`, `components/tabs/FluxAnalysisTab.tsx`, `components/tabs/NetworkAnalysisTab.tsx`, `components/tabs/ParameterEstimationTab.tsx`, `components/EditorPanel.tsx`, `package.json`, `package-lock.json`).
+
+### Cold-Load WASM Single-Fetch & Startup `gallery-data` Deferral (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-26`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Total cold-load payload transferred (raw / gzip, local origin) | 6,415,151 B / 2,607,785 B | 3,976,236 B / 1,696,917 B | **-2,438,915 B (-38.0% raw) / -910,868 B (-34.9% gzip)** |
+| Cold-load BNG3 WASM requests & bytes (`bng3_finite.wasm`, raw / gzip) | 2 reqs (4,656,334 B / 1,773,324 B) | 1 req (2,328,167 B / 886,662 B) | **-1 req (-50.0%) / -2,328,167 B raw (-50.0%) / -886,662 B gzip (-50.0%)** |
+| Cold-load JS payload transferred (all `.js`/`.mjs`, raw / gzip) | 1,171,078 B / 341,003 B | 1,059,872 B / 316,749 B | **-111,206 B (-9.5% raw) / -24,254 B (-7.1% gzip)** |
+| `gallery-data-*.js` fetched on cold startup (raw / gzip) | 1 req (113,312 B / 24,823 B) | 0 reqs (0 B / 0 B) | **-113,312 B (-100% raw) / -24,823 B (-100% gzip)** |
+| Cold-load `DOMContentLoaded` / first plot / `networkidle` (5-round interleaved median, loopback) | 39.60 ms / 1,372.50 ms / 1,496.99 ms | 39.72 ms / 1,370.30 ms / 1,496.90 ms | **+0.12 ms / -2.20 ms / -0.09 ms (parity; eliminates 890 kB gzip redundant download)** |
+
+#### Changes
+1. **Single-fetch SHA-256-verified BNG3 WASM instantiation (`services/bng3Loader.ts`, `tests/services/bng3Loader.spec.ts`)**:
+   - Returned the verified `{ jsBytes, wasmBytes }` from `verifyAssetDigests` and passed a custom `instantiateWasm` hook to Emscripten's `Module` factory that compiles directly from the already-downloaded, SHA-256-verified `wasmBytes` via `WebAssembly.instantiate` (with explicit error forwarding via `Promise.race` so instantiation failures never hang).
+   - Eliminated the duplicate 2.33 MB (`887 kB` gzip) download of `bng3_finite.wasm` on every cold load (and duplicate fetches for `bng3_nf.wasm` and `bng3_interchange.wasm`), closed the TOCTOU window between digest verification and compilation, and avoided a redundant 2.33 MB `ArrayBuffer.slice` copy inside `sha256Hex`.
+2. **Defer `113.31 kB` `gallery-data` chunk off cold startup (`services/modelCatalog.ts`, `App.tsx`, `tests/services/modelCatalogStartup.spec.ts`)**:
+   - Added manifest-only `resolveDefaultCatalogExample()` and updated `findCatalogExampleByQuery()` to resolve startup models (`AB`, `?model=...`, shared link `modelId`, and Model Explorer selections) directly from the already-fetched RuleHub manifest without importing `src/generated/gallery-data.ts` (falling back to `loadModelCatalog()` only for gallery-only display-name aliases or when the user opens Example Gallery).
+   - Updated `App.tsx` startup initialization to use manifest-only resolution with backward-compatible detection for test mocks that only mock `loadModelCatalog`.
+
+### Playwright UX, Keyboard & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` interactive views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[serious] color-contrast` (`3.62:1` / `3.72:1`) on `Key Features` & `Understanding the Plot` labels (`opacity-70`) and `[moderate] heading-order` (skipped `<h5>`) in `HelpSection` across every tab | 3 axe violations per view (`light` & `dark`) | **0** | Removed `opacity-70`, raised label contrast to `text-blue-800 dark:text-blue-200`, replaced skipped `<h5>` headings with `<p>`, and added `type="button"`, `aria-hidden="true"` on decorative icons, and `focus-visible` ring in `components/HelpSection.tsx`. |
+| Low-contrast `text-slate-400` (`2.56:1` on white) close button icon missing `type="button"` in shared `Modal` | Present across `AboutModal`, `BioModelsImportModal`, etc. | **Fixed** | Upgraded close icon to `text-slate-600 dark:text-slate-300` (`7.58:1` on white) and added `type="button"` in `components/ui/Modal.tsx`. |
+| Missing `role="group"` & `aria-pressed` active-state semantics on 6–7-button layout switchers, low-contrast toolbar captions, and unrevoked Blob export URLs in `ContactMapViewer`, `ARGraphViewer`, and `InfluenceGraphViewer` | 20 layout buttons missing `aria-pressed` across 3 viewers | **0** | Added `role="group" aria-label="Graph layout"`, `aria-pressed={activeLayout === ...}` on all layout buttons, raised toolbar caption contrast to `text-slate-600 dark:text-slate-300`, and revoked PNG/GraphML Blob URLs (`components/ContactMapViewer.tsx`, `components/ARGraphViewer.tsx`, `components/InfluenceGraphViewer.tsx`). |
+| Post-fix live Playwright + axe verification matrix (`light` & `dark` × `1440x900` & `1280x720`) | 3+ axe violations per HelpSection view | **0 violations / 0 console errors / 0 overflow** | Verified live across expanded `HelpSection` (`Time Courses` & `What-If Compare`), `AboutModal`, `ContactMapViewer`, `ARGraphViewer`, `InfluenceGraphViewer`, and on-demand `ExampleGalleryModal` lazy loading. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 12 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 121`, `types: 144 -> 138`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`130/130` files, `1170/1170` tests, including `8/8` in `tests/services/bng3Loader.spec.ts`, `2/2` in `tests/services/modelCatalogStartup.spec.ts`, `41/41` in `tests/ui/PerfUxAccessibility.spec.tsx`, and `3/3` in `tests/ui/GraphViewerAccessibility.spec.tsx`)
+- `npm run test:full:safe`: PASS (`94/94` files, `936/936` tests)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.6s`)
+- `npm run build:quick && npm run build:verify`: PASS (`108` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-26` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
