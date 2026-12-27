@@ -1,5 +1,8 @@
 import type { BNGLModel, SimulationOptions, SimulationPhase } from '../../types';
 
+/** Host ABI v1 accepts uint32 seeds for finite and network-free simulations. */
+export const MAX_SIMULATION_SEED = 0xffff_ffff;
+
 const DEFAULT_TIMECOURSE = { t_end: 100, n_steps: 100 };
 
 /**
