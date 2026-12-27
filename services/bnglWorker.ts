@@ -17,6 +17,7 @@ import {
   resolveCompartmentVolumes,
   requiresCompartmentResolution,
 } from './bngl/CompartmentResolver';
+import { evaluateParameterExpression } from './bngl/paramUtils';
 import { parseBNGL as parseBnglModel } from './parseBNGL';
 import { isRecord } from './workerHandlers/guards';
 import { applyParameterOverrides, partitionModelOverrides, type PartitionedOverrides } from './workerHandlers/applyParameterOverrides';
@@ -242,70 +243,78 @@ const mapSolverOption = (
   sparse?: boolean,
 ): FinitePhaseOptions['solver'] => resolveSupportedFiniteSolver(solver, sparse);
 
-function evaluateSimpleNetRate(rateExpr: string, params: Record<string, number>): number {
+function evaluateNetExpression(
+  rateExpr: string,
+  paramMap: Map<string, number>,
+  functions?: BNGLModel['functions'],
+): number {
   const trimmed = rateExpr.trim();
+  if (!trimmed) return 0;
   const direct = Number(trimmed);
   if (Number.isFinite(direct)) return direct;
-  if (Object.prototype.hasOwnProperty.call(params, trimmed) && Number.isFinite(params[trimmed])) {
-    return params[trimmed];
-  }
-  // Handle simple products/quotients like "2*kp1", "0.5*km1", "kp1/2", "k_on*factor"
-  const tokens = trimmed.split(/([*/])/).map((t) => t.trim()).filter(Boolean);
-  if (tokens.length >= 3 && tokens.length % 2 === 1) {
-    const resolveAtom = (tok: string): number => {
-      const n = Number(tok);
-      if (Number.isFinite(n)) return n;
-      if (Object.prototype.hasOwnProperty.call(params, tok) && Number.isFinite(params[tok])) return params[tok];
-      return Number.NaN;
-    };
-    let acc = resolveAtom(tokens[0]);
-    for (let i = 1; i < tokens.length && Number.isFinite(acc); i += 2) {
-      const op = tokens[i];
-      const rhs = resolveAtom(tokens[i + 1]);
-      if (!Number.isFinite(rhs)) { acc = Number.NaN; break; }
-      acc = op === '*' ? acc * rhs : (rhs !== 0 ? acc / rhs : Number.NaN);
-    }
-    if (Number.isFinite(acc)) return acc;
+  const named = paramMap.get(trimmed);
+  if (named !== undefined && Number.isFinite(named)) return named;
+  try {
+    const evaluated = evaluateParameterExpression(trimmed, paramMap, functions);
+    if (Number.isFinite(evaluated)) return evaluated;
+  } catch {
+    // Functional/observable-dependent expressions cannot be reduced to a static constant.
   }
   return 0;
 }
 
 function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGLModel {
   const lines = netText.split(/\r?\n/);
-  let section: 'none' | 'species' | 'reactions' = 'none';
+  let section: 'none' | 'parameters' | 'species' | 'reactions' = 'none';
   const speciesNamesByIdx = new Map<number, string>();
   const species: BNGLModel['species'] = [];
   const reactions: NonNullable<BNGLModel['reactions']> = [];
-  const params = baseModel.parameters ?? {};
+  const paramMap = new Map<string, number>();
+  for (const [k, v] of Object.entries(baseModel.parameters ?? {})) {
+    if (Number.isFinite(v)) paramMap.set(k, v);
+  }
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
     const lower = line.toLowerCase();
+    if (lower === 'begin parameters') { section = 'parameters'; continue; }
     if (lower === 'begin species') { section = 'species'; continue; }
-    if (lower === 'end species' || lower === 'end reactions' || lower === 'end groups' || lower === 'end parameters') {
+    if (lower === 'begin reactions') { section = 'reactions'; continue; }
+    if (lower.startsWith('end ') || lower.startsWith('begin ')) {
       section = 'none';
       continue;
     }
-    if (lower === 'begin reactions') { section = 'reactions'; continue; }
 
-    if (section === 'species') {
+    if (section === 'parameters') {
+      const noComment = line.replace(/#.*$/, '').trim();
+      const parts = noComment.split(/\s+/);
+      if (parts.length >= 3) {
+        const name = parts[1];
+        const valueExpr = parts.slice(2).join(' ');
+        if (name) {
+          const evaluated = evaluateNetExpression(valueExpr, paramMap, baseModel.functions);
+          if (Number.isFinite(evaluated)) {
+            paramMap.set(name, evaluated);
+          }
+        }
+      }
+    } else if (section === 'species') {
       const noComment = line.replace(/#.*$/, '').trim();
       const parts = noComment.split(/\s+/);
       if (parts.length >= 3) {
         const idx = Number(parts[0]);
         const name = parts[1];
         const concExpr = parts.slice(2).join(' ');
-        const concRaw = Number(concExpr);
-        const evaluated = Number.isFinite(concRaw)
-          ? concRaw
-          : evaluateSimpleNetRate(concExpr, params);
+        const evaluated = evaluateNetExpression(concExpr, paramMap, baseModel.functions);
         if (Number.isFinite(idx) && name) {
+          const isConstant = name.startsWith('$') || /^@[A-Za-z0-9_]+::?\$/.test(name);
           speciesNamesByIdx.set(idx, name);
           species.push({
             name,
             initialConcentration: Number.isFinite(evaluated) ? evaluated : 0,
             initialExpression: concExpr,
+            ...(isConstant ? { isConstant: true } : {}),
           });
         }
       }
@@ -318,7 +327,7 @@ function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGL
         const reactantIds = parts[1].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
         const productIds = parts[2].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
         const rate = parts.slice(3).join(' ');
-        const numericRate = evaluateSimpleNetRate(rate, params);
+        const numericRate = evaluateNetExpression(rate, paramMap, baseModel.functions);
         reactions.push({
           reactants: reactantIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),
           products: productIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),
