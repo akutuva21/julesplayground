@@ -933,4 +933,18 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(keyFeatures.className).toContain('text-blue-800');
     expect(understandingPlot.className).toContain('text-blue-800');
   });
+
+  it('gives Modal close button type="button" and WCAG AA icon contrast', () => {
+    const { container } = render(
+      <Modal isOpen={true} onClose={vi.fn()} title="Test Dialog">
+        <p>Body</p>
+      </Modal>,
+    );
+
+    const closeBtn = within(container).getByRole('button', { name: 'Close modal' });
+    expect(closeBtn.getAttribute('type')).toBe('button');
+    expect(closeBtn.className).toContain('text-slate-600');
+    expect(closeBtn.className).toContain('dark:text-slate-300');
+    expect(closeBtn.className).not.toContain('text-slate-400');
+  });
 });

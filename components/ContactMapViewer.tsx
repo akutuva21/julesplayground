@@ -733,32 +733,33 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
     const blob = new Blob([graphml], { type: 'application/xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = 'contact_map.graphml'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   return (
     <div className="flex flex-col h-full gap-2">
-      <div role="toolbar" aria-label="Contact map controls" className="flex flex-col gap-1 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700 shadow-sm">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">Layout:</span>
-          <Button variant={activeLayout === 'hierarchical' ? 'primary' : 'subtle'} onClick={() => runLayout('hierarchical')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Hierarchical (dagre)">
+      <div role="toolbar" aria-label="Contact map controls" className="flex flex-col gap-1 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div role="group" aria-label="Graph layout" className="flex flex-wrap items-center gap-1">
+          <span className="text-xs text-slate-600 dark:text-slate-300 mr-1">Layout:</span>
+          <Button variant={activeLayout === 'hierarchical' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'hierarchical'} onClick={() => runLayout('hierarchical')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Hierarchical (dagre)">
             {isLayoutRunning && activeLayout === 'hierarchical' ? <LoadingSpinner className="w-3 h-3" /> : '\u2193 Hier'}
           </Button>
-          <Button variant={activeLayout === 'cose' ? 'primary' : 'subtle'} onClick={() => runLayout('cose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Force-Directed (Standard)">
+          <Button variant={activeLayout === 'cose' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'cose'} onClick={() => runLayout('cose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Force-Directed (Standard)">
             {isLayoutRunning && activeLayout === 'cose' ? <LoadingSpinner className="w-3 h-3" /> : '\u26A1 Cose'}
           </Button>
-          <Button variant={activeLayout === 'fcose' ? 'primary' : 'subtle'} onClick={() => runLayout('fcose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Smart Compound Layout (Default)">
+          <Button variant={activeLayout === 'fcose' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'fcose'} onClick={() => runLayout('fcose')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Smart Compound Layout (Default)">
             {isLayoutRunning && activeLayout === 'fcose' ? <LoadingSpinner className="w-3 h-3" /> : '\u2728 Smart'}
           </Button>
-          <Button variant={activeLayout === 'grid' ? 'primary' : 'subtle'} onClick={() => runLayout('grid')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Grid Layout">
+          <Button variant={activeLayout === 'grid' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'grid'} onClick={() => runLayout('grid')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Grid Layout">
             {isLayoutRunning && activeLayout === 'grid' ? <LoadingSpinner className="w-3 h-3" /> : '\u25A6 Grid'}
           </Button>
-          <Button variant={activeLayout === 'concentric' ? 'primary' : 'subtle'} onClick={() => runLayout('concentric')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Concentric Rings">
+          <Button variant={activeLayout === 'concentric' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'concentric'} onClick={() => runLayout('concentric')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Concentric Rings">
             {isLayoutRunning && activeLayout === 'concentric' ? <LoadingSpinner className="w-3 h-3" /> : '\u25CE Rings'}
           </Button>
-          <Button variant={activeLayout === 'breadthfirst' ? 'primary' : 'subtle'} onClick={() => runLayout('breadthfirst')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Breadth-first Tree">
+          <Button variant={activeLayout === 'breadthfirst' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'breadthfirst'} onClick={() => runLayout('breadthfirst')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Breadth-first Tree">
             {isLayoutRunning && activeLayout === 'breadthfirst' ? <LoadingSpinner className="w-3 h-3" /> : '\u22A2 Tree'}
           </Button>
-          <Button variant={activeLayout === 'circle' ? 'primary' : 'subtle'} onClick={() => runLayout('circle')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Circle Layout">
+          <Button variant={activeLayout === 'circle' ? 'primary' : 'subtle'} aria-pressed={activeLayout === 'circle'} onClick={() => runLayout('circle')} disabled={isLayoutRunning} className="text-xs h-6 px-1.5" title="Circle Layout">
             {isLayoutRunning && activeLayout === 'circle' ? <LoadingSpinner className="w-3 h-3" /> : '\u25CB Circle'}
           </Button>
         </div>
@@ -768,7 +769,7 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
           {showExportControls && (
             <>
               <div className="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-1" />
-              <span className="text-xs text-slate-500 dark:text-slate-400">Export:</span>
+              <span className="text-xs text-slate-600 dark:text-slate-300">Export:</span>
               <Button variant="subtle" onClick={handleExportPNG} className="text-xs h-6 px-2">PNG</Button>
               <Button variant="subtle" onClick={handleExportGraphML} className="text-xs h-6 px-2" title="Export for yED Graph Editor">yED</Button>
             </>
@@ -776,11 +777,11 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
         </div>
       </div>
 
-      <div role="img" aria-label="Contact map" className="flex-1 min-h-0 relative w-full border border-slate-200 dark:border-slate-700 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-lg shadow-sm flex flex-col" data-testid="contact-map-panel">
+      <div role="img" aria-label="Contact map" className="flex-1 min-h-0 relative w-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 rounded-lg shadow-sm flex flex-col" data-testid="contact-map-panel">
         {!layoutDone && (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white dark:bg-slate-900/70 dark:bg-slate-900/70 rounded-lg">
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white/80 dark:bg-slate-900/80 rounded-lg">
             <LoadingSpinner className="w-8 h-8 text-[#0ea5e9]" />
-            <span className="mt-3 text-sm font-medium text-slate-600 dark:text-slate-400 animate-pulse">Computing Layout...</span>
+            <span className="mt-3 text-sm font-medium text-slate-600 dark:text-slate-300 animate-pulse">Computing Layout...</span>
           </div>
         )}
         <div
