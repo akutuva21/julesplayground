@@ -1480,6 +1480,75 @@ export async function generateNetworkWithBng3(
   }
 }
 
+export async function generateNetworkAndExportNetWithBng3(
+  params: {
+    bnglSource: string;
+    sourceName?: string;
+    parameterOverrides?: Record<string, number>;
+    speciesOverrides?: Record<string, number>;
+    compartmentOverrides?: Record<string, number>;
+    maxSpecies?: number;
+    maxReactions?: number;
+    maxIterations?: number;
+    maxAgg?: number;
+    maxStoich?: number | Record<string, number>;
+  },
+  loadOptions?: Bng3LoadOptions,
+): Promise<{ network: SessionGenerateNetworkResponse; netText: string }> {
+  const client = await getBng3Client('bng3_finite', loadOptions);
+  const opened = client.sessionOpen({
+    bngl_source: params.bnglSource,
+    source_name: params.sourceName ?? 'inline.bngl',
+    ...(params.parameterOverrides ? { parameter_overrides: params.parameterOverrides } : {}),
+    ...(params.speciesOverrides ? { species_overrides: params.speciesOverrides } : {}),
+    ...(params.compartmentOverrides ? { compartment_overrides: params.compartmentOverrides } : {}),
+  });
+  if (!opened.ok || !opened.session_handle) {
+    throw new Error(formatBng3HostError(opened));
+  }
+  try {
+    const netResp = client.sessionGenerateNetwork({
+      session_handle: opened.session_handle,
+      ...(params.maxSpecies !== undefined ? { max_species: params.maxSpecies } : {}),
+      ...(params.maxReactions !== undefined ? { max_reactions: params.maxReactions } : {}),
+      ...(params.maxIterations !== undefined ? { max_iterations: params.maxIterations } : {}),
+      ...(params.maxAgg !== undefined ? { max_agg: params.maxAgg } : {}),
+      ...(params.maxStoich !== undefined ? { max_stoich: params.maxStoich } : {}),
+    });
+    if (!netResp.ok) {
+      throw new Error(formatBng3HostError(netResp));
+    }
+    if (netResp.status === 'limit' || netResp.provenance?.truncated) {
+      throw new Error(
+        `Network generation budget exceeded (${netResp.provenance?.truncation_reason ?? 'limit'}): ` +
+        `${netResp.species_count} species, ${netResp.reaction_count} reactions.`,
+      );
+    }
+    const { response, buffers } = client.sessionExportText({
+      session_handle: opened.session_handle,
+      format: 'net',
+    });
+    if (!response.ok) {
+      throw new Error(formatBng3HostError(response));
+    }
+    let netText = response.text ?? '';
+    const textBuf = buffers.get('text');
+    if (typeof textBuf === 'string') {
+      netText = textBuf;
+    } else if (!netText) {
+      for (const buf of buffers.values()) {
+        if (typeof buf === 'string') {
+          netText = buf;
+          break;
+        }
+      }
+    }
+    return { network: netResp, netText };
+  } finally {
+    client.releaseHandle(opened.session_handle);
+  }
+}
+
 export async function evalObservableWithBng3(
   params: {
     bnglSource: string;
@@ -1589,6 +1658,8 @@ export async function exportTextWithBng3(
     maxSpecies?: number;
     maxReactions?: number;
     maxIterations?: number;
+    maxAgg?: number;
+    maxStoich?: number | Record<string, number>;
     parameterOverrides?: Record<string, number>;
     speciesOverrides?: Record<string, number>;
     compartmentOverrides?: Record<string, number>;
@@ -1619,6 +1690,8 @@ export async function exportTextWithBng3(
         ...(params.maxSpecies !== undefined ? { max_species: params.maxSpecies } : {}),
         ...(params.maxReactions !== undefined ? { max_reactions: params.maxReactions } : {}),
         ...(params.maxIterations !== undefined ? { max_iterations: params.maxIterations } : {}),
+        ...(params.maxAgg !== undefined ? { max_agg: params.maxAgg } : {}),
+        ...(params.maxStoich !== undefined ? { max_stoich: params.maxStoich } : {}),
       });
       if (!netResp.ok) {
         throw new Error(formatBng3HostError(netResp));
