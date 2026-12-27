@@ -239,7 +239,30 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
     const [embeddingNormalization, setEmbeddingNormalization] = useState<TrajectoryNormalization>('robust');
     const [error, setError] = useState<string | null>(null);
     const [ensembleModelSource, setEnsembleModelSource] = useState<string | null>(null);
-    const [ensembleExportSettings, setEnsembleExportSettings] = useState<Record<string, unknown> | null>(null);
+    const requestedSeed = seed.trim() ? Number(seed) : null;
+    const settings = {
+        method,
+        ensembleSize: Number(ensembleSizeInput),
+        tEnd: Number(tEnd),
+        nSteps: Number(nSteps),
+        ...(method === 'nf' && utl.trim() ? { utl: Number(utl) } : {}),
+        ...(method === 'psa' ? { poplevel: poplevel.trim() ? Number(poplevel) : 100 } : {}),
+    };
+    // Keep the seed override local. Only non-seed settings belong in exported metadata.
+    const [completed, setCompleted] = useState<{
+        settings: typeof settings;
+        requestedSeed: number | null;
+    } | null>(null);
+    const ensembleExportSettings = completed?.settings;
+    const settingsChanged = completed && (
+        completed.requestedSeed !== requestedSeed ||
+        completed.settings.method !== method ||
+        completed.settings.ensembleSize !== settings.ensembleSize ||
+        completed.settings.tEnd !== settings.tEnd ||
+        completed.settings.nSteps !== settings.nSteps ||
+        completed.settings.utl !== settings.utl ||
+        completed.settings.poplevel !== settings.poplevel
+    );
 
     const abortControllerRef = useRef<AbortController | null>(null);
     const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
@@ -254,7 +277,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
         setObservableWeights({});
         setError(null);
         setEnsembleModelSource(null);
-        setEnsembleExportSettings(null);
+        setCompleted(null);
         setProgress(0);
         setIsSimulating(false);
     }
@@ -284,10 +307,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
     const runEnsemble = async () => {
         if (!model || hasValidationError) return;
 
-        const ensembleSize = Number(ensembleSizeInput.trim());
-        const parsedTEnd = Number(tEnd.trim());
-        const parsedNSteps = Number(nSteps.trim());
-
+        const { ensembleSize, tEnd: parsedTEnd, nSteps: parsedNSteps, ...methodOptions } = settings;
         setIsSimulating(true);
         setProgress(0);
         setError(null);
@@ -298,25 +318,21 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
         setEmbeddingObservables(new Set());
         setObservableWeights({});
         setEnsembleModelSource(null);
-        setEnsembleExportSettings(null);
+        setCompleted(null);
 
         const controller = new AbortController();
         abortControllerRef.current = controller;
 
         try {
             const options: SimulationOptions = {
-                method,
+                ...methodOptions,
                 t_end: parsedTEnd,
                 n_steps: parsedNSteps,
                 includeInfluence: false, // Disable DIN for maximum speed in explorer
                 includeSpeciesData: false,
                 includeExpandedNetwork: false,
                 // The pool adds each run index. Keep generated seeds positive and within signed 32-bit range.
-                seed: seed.trim() ? Number(seed.trim()) : 1 + Math.floor(secureRandom() * (2 ** 31 - ensembleSize)),
-                // NFsim-specific
-                ...(method === 'nf' && utl.trim() ? { utl: Number(utl.trim()) } : {}),
-                // PSA-specific
-                ...(method === 'psa' ? { poplevel: poplevel.trim() ? Number(poplevel.trim()) : 100 } : {}),
+                seed: requestedSeed ?? (1 + Math.floor(secureRandom() * (2 ** 31 - ensembleSize))),
             };
 
             // Run parallel ensemble using worker pool with original BNGL source + AbortSignal
@@ -349,14 +365,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
 
             setEnsembleResults(ensembleResults);
             setEnsembleModelSource(bnglText || null);
-            setEnsembleExportSettings({
-                method,
-                ensembleSize,
-                tEnd: options.t_end,
-                nSteps: options.n_steps,
-                ...(options.utl !== undefined ? { utl: options.utl } : {}),
-                ...(options.poplevel !== undefined ? { poplevel: options.poplevel } : {}),
-            });
+            setCompleted({ settings, requestedSeed });
             setProgress(100);
             setVisibleObservables(new Set(resultObservables.slice(0, 10)));
             setEmbeddingObservables(new Set(resultObservables));
@@ -764,6 +773,14 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
 
                     {error && <div className="text-sm text-red-500 font-medium" role="alert">⚠️ {error}</div>}
                 </div>
+                {settingsChanged && completed && (
+                    <p role="status" className="mt-3 text-sm text-amber-800 dark:text-amber-200">
+                        Results and export still show the previous ensemble ({completed.settings.ensembleSize}{' '}
+                        {completed.settings.method === 'nf' ? 'NFsim' : completed.settings.method.toUpperCase()} runs,
+                        end time {completed.settings.tEnd}, {completed.settings.nSteps} steps).
+                        Run Ensemble again to apply your changes.
+                    </p>
+                )}
                 {hasValidationError && (
                     <div
                         role="alert"
