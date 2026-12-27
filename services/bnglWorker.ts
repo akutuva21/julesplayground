@@ -17,6 +17,7 @@ import {
   resolveCompartmentVolumes,
   requiresCompartmentResolution,
 } from './bngl/CompartmentResolver';
+import { evaluateParameterExpression } from './bngl/paramUtils';
 import { parseBNGL as parseBnglModel } from './parseBNGL';
 import { isRecord } from './workerHandlers/guards';
 import { applyParameterOverrides, partitionModelOverrides, type PartitionedOverrides } from './workerHandlers/applyParameterOverrides';
@@ -31,7 +32,7 @@ import {
   evalObservableWithBng3,
   exportTextWithBng3,
   formatBng3HostError,
-  generateNetworkWithBng3,
+  generateNetworkAndExportNetWithBng3,
   getBng3Client,
   inspectAndValidateWithBng3,
   normalizeBnglSourceForFiniteOnePhase,
@@ -242,70 +243,78 @@ const mapSolverOption = (
   sparse?: boolean,
 ): FinitePhaseOptions['solver'] => resolveSupportedFiniteSolver(solver, sparse);
 
-function evaluateSimpleNetRate(rateExpr: string, params: Record<string, number>): number {
+function evaluateNetExpression(
+  rateExpr: string,
+  paramMap: Map<string, number>,
+  functions?: BNGLModel['functions'],
+): number {
   const trimmed = rateExpr.trim();
+  if (!trimmed) return 0;
   const direct = Number(trimmed);
   if (Number.isFinite(direct)) return direct;
-  if (Object.prototype.hasOwnProperty.call(params, trimmed) && Number.isFinite(params[trimmed])) {
-    return params[trimmed];
-  }
-  // Handle simple products/quotients like "2*kp1", "0.5*km1", "kp1/2", "k_on*factor"
-  const tokens = trimmed.split(/([*/])/).map((t) => t.trim()).filter(Boolean);
-  if (tokens.length >= 3 && tokens.length % 2 === 1) {
-    const resolveAtom = (tok: string): number => {
-      const n = Number(tok);
-      if (Number.isFinite(n)) return n;
-      if (Object.prototype.hasOwnProperty.call(params, tok) && Number.isFinite(params[tok])) return params[tok];
-      return Number.NaN;
-    };
-    let acc = resolveAtom(tokens[0]);
-    for (let i = 1; i < tokens.length && Number.isFinite(acc); i += 2) {
-      const op = tokens[i];
-      const rhs = resolveAtom(tokens[i + 1]);
-      if (!Number.isFinite(rhs)) { acc = Number.NaN; break; }
-      acc = op === '*' ? acc * rhs : (rhs !== 0 ? acc / rhs : Number.NaN);
-    }
-    if (Number.isFinite(acc)) return acc;
+  const named = paramMap.get(trimmed);
+  if (named !== undefined && Number.isFinite(named)) return named;
+  try {
+    const evaluated = evaluateParameterExpression(trimmed, paramMap, functions);
+    if (Number.isFinite(evaluated)) return evaluated;
+  } catch {
+    // Functional/observable-dependent expressions cannot be reduced to a static constant.
   }
   return 0;
 }
 
 function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGLModel {
   const lines = netText.split(/\r?\n/);
-  let section: 'none' | 'species' | 'reactions' = 'none';
+  let section: 'none' | 'parameters' | 'species' | 'reactions' = 'none';
   const speciesNamesByIdx = new Map<number, string>();
   const species: BNGLModel['species'] = [];
   const reactions: NonNullable<BNGLModel['reactions']> = [];
-  const params = baseModel.parameters ?? {};
+  const paramMap = new Map<string, number>();
+  for (const [k, v] of Object.entries(baseModel.parameters ?? {})) {
+    if (Number.isFinite(v)) paramMap.set(k, v);
+  }
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
     const lower = line.toLowerCase();
+    if (lower === 'begin parameters') { section = 'parameters'; continue; }
     if (lower === 'begin species') { section = 'species'; continue; }
-    if (lower === 'end species' || lower === 'end reactions' || lower === 'end groups' || lower === 'end parameters') {
+    if (lower === 'begin reactions') { section = 'reactions'; continue; }
+    if (lower.startsWith('end ') || lower.startsWith('begin ')) {
       section = 'none';
       continue;
     }
-    if (lower === 'begin reactions') { section = 'reactions'; continue; }
 
-    if (section === 'species') {
+    if (section === 'parameters') {
+      const noComment = line.replace(/#.*$/, '').trim();
+      const parts = noComment.split(/\s+/);
+      if (parts.length >= 3) {
+        const name = parts[1];
+        const valueExpr = parts.slice(2).join(' ');
+        if (name) {
+          const evaluated = evaluateNetExpression(valueExpr, paramMap, baseModel.functions);
+          if (Number.isFinite(evaluated)) {
+            paramMap.set(name, evaluated);
+          }
+        }
+      }
+    } else if (section === 'species') {
       const noComment = line.replace(/#.*$/, '').trim();
       const parts = noComment.split(/\s+/);
       if (parts.length >= 3) {
         const idx = Number(parts[0]);
         const name = parts[1];
         const concExpr = parts.slice(2).join(' ');
-        const concRaw = Number(concExpr);
-        const evaluated = Number.isFinite(concRaw)
-          ? concRaw
-          : evaluateSimpleNetRate(concExpr, params);
+        const evaluated = evaluateNetExpression(concExpr, paramMap, baseModel.functions);
         if (Number.isFinite(idx) && name) {
+          const isConstant = name.startsWith('$') || /^@[A-Za-z0-9_]+::?\$/.test(name);
           speciesNamesByIdx.set(idx, name);
           species.push({
             name,
             initialConcentration: Number.isFinite(evaluated) ? evaluated : 0,
             initialExpression: concExpr,
+            ...(isConstant ? { isConstant: true } : {}),
           });
         }
       }
@@ -318,7 +327,7 @@ function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGL
         const reactantIds = parts[1].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
         const productIds = parts[2].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
         const rate = parts.slice(3).join(' ');
-        const numericRate = evaluateSimpleNetRate(rate, params);
+        const numericRate = evaluateNetExpression(rate, paramMap, baseModel.functions);
         reactions.push({
           reactants: reactantIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),
           products: productIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),
@@ -863,7 +872,7 @@ if (typeof ctx.addEventListener === 'function') {
           // Merge model action defaults only when the UI did not explicitly override them.
           options = mergeSimulationOptionsWithModelActionDefaults(options, model, effectiveMethod);
 
-          const isNF = effectiveMethod === 'nf' && !hasMixedMethods;
+          const isNF = effectiveMethod === 'nf' && (requestedExplicitMethod || !hasMixedMethods);
           const bnglSource = extractBnglSource(p, model, cachedModelId);
 
           const VERBOSE_BNGL_WORKER_DEBUG = false; // enable for extra bngl worker debug
@@ -885,7 +894,7 @@ if (typeof ctx.addEventListener === 'function') {
                 'NFsim execution via BNG3 (bng3_nf) requires original BNGL source; silent SSA/XML fallback is disabled.',
               );
             }
-            if (isNF && !hasMixedMethods) {
+            if (isNF) {
               workerVerboseLog('[Worker] Using BNG3 bng3_nf for network-free simulation');
 
               if (!model) throw new Error('Model missing for NFsim simulation');
@@ -966,8 +975,12 @@ if (typeof ctx.addEventListener === 'function') {
                 (options.atol === undefined || options.atol === singlePhase.atol) &&
                 (options.rtol === undefined || options.rtol === singlePhase.rtol) &&
                 (options.seed === undefined || options.seed === singlePhase.seed) &&
+                (options.sparse === undefined || options.sparse === singlePhase.sparse) &&
+                (options.poplevel === undefined || options.poplevel === singlePhase.poplevel) &&
+                (options.print_functions === undefined || options.print_functions === singlePhase.print_functions) &&
                 (!options.solver || options.solver === 'auto') &&
-                options.steadyState === undefined;
+                options.steadyState === undefined &&
+                options.steadyStateTolerance === undefined;
 
               const hasAuthoredActions =
                 (hasMultiStageProtocol && matchesProtocolMethod) ||
@@ -995,12 +1008,18 @@ if (typeof ctx.addEventListener === 'function') {
                     }
                   : undefined;
 
+              const includeFunctions =
+                options.print_functions !== undefined
+                  ? Boolean(options.print_functions)
+                  : mode === 'authored' && phases.some((ph) => ph.print_functions === true);
+
               const actionParams = {
                 sourceName: model.name ?? 'inline.bngl',
                 mode,
                 ...(phaseOptions ? { phaseOptions } : {}),
                 includeSpeciesData: options.includeSpeciesData ?? false,
                 includeExpandedNetwork: options.includeExpandedNetwork ?? false,
+                ...(includeFunctions ? { includeFunctions: true } : {}),
                 ...(options.recordFirings !== undefined ? { recordFirings: options.recordFirings } : {}),
                 ...(options.maxFiringEvents !== undefined ? { maxFiringEvents: options.maxFiringEvents } : {}),
                 ...(options.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
@@ -1185,22 +1204,34 @@ if (typeof ctx.addEventListener === 'function') {
         let prepared = overrides && Object.keys(overrides).length > 0
           ? applyParameterOverrides(source, overrides)
           : source;
-        if ((prepared.reactionRules?.length ?? 0) > 0 && (prepared.reactions?.length ?? 0) === 0) {
-          if (!bnglSource) {
-            throw new Error('get_prepared_network requires original BNGL source for BNG3 WASM expansion.');
+        const hasRules = (prepared.reactionRules?.length ?? 0) > 0;
+        const hasOverrides = Boolean(overrides && Object.keys(overrides).length > 0);
+        if (hasRules && bnglSource) {
+          const cachedExpanded = !hasOverrides ? expandedCachedModels.get(request.modelId) : undefined;
+          if (cachedExpanded) {
+            prepared = cachedExpanded;
+          } else {
+            const partitioned = partitionModelOverrides(source, overrides);
+            const netOpts = source.networkOptions ?? {};
+            const { netText } = await generateNetworkAndExportNetWithBng3({
+              bnglSource,
+              sourceName: source.name ?? 'inline.bngl',
+              ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+              ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+              ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
+              ...(netOpts.maxSpecies !== undefined ? { maxSpecies: Number(netOpts.maxSpecies) } : {}),
+              ...(netOpts.maxReactions !== undefined ? { maxReactions: Number(netOpts.maxReactions) } : {}),
+              ...(netOpts.maxIter !== undefined ? { maxIterations: Number(netOpts.maxIter) } : {}),
+              ...(netOpts.maxAgg !== undefined ? { maxAgg: Number(netOpts.maxAgg) } : {}),
+              ...(netOpts.maxStoich !== undefined ? { maxStoich: netOpts.maxStoich } : {}),
+            });
+            prepared = parseGeneratedNetIntoModel(prepared, netText);
+            if (!hasOverrides) {
+              cacheExpandedModel(request.modelId, prepared);
+            }
           }
-          const partitioned = partitionModelOverrides(source, overrides);
-          const netText = await exportTextWithBng3({
-            bnglSource,
-            sourceName: source.name ?? 'inline.bngl',
-            format: 'net',
-            generateNetwork: true,
-            ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
-            ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
-            ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
-          });
-          prepared = parseGeneratedNetIntoModel(prepared, netText);
-          cacheExpandedModel(request.modelId, prepared);
+        } else if (hasRules && (prepared.reactions?.length ?? 0) === 0) {
+          throw new Error('get_prepared_network requires original BNGL source for BNG3 WASM expansion.');
         }
         safePostMessage({ id, type: 'get_prepared_network_success', payload: prepared } satisfies WorkerResponse);
       } catch (error) {
@@ -1253,6 +1284,9 @@ if (typeof ctx.addEventListener === 'function') {
               : {}),
             ...(typeof p.includeExpandedNetwork === 'boolean'
               ? { includeExpandedNetwork: p.includeExpandedNetwork }
+              : {}),
+            ...(typeof p.includeFunctions === 'boolean'
+              ? { includeFunctions: p.includeFunctions }
               : {}),
             ...(typeof p.recordFirings === 'boolean'
               ? { recordFirings: p.recordFirings }
@@ -1494,27 +1528,25 @@ if (typeof ctx.addEventListener === 'function') {
             throw new Error('Model missing in generate_network payload');
           }
 
-          // Check for model-defined generate_network action to override defaults
+          // Check for model-defined generate_network action as fallback defaults when caller did not override.
           if (model.actions) {
              const genAction = model.actions.slice().reverse().find(a => a.type === 'generate_network');
              if (genAction) {
                  const actionMaxIter = Number(genAction.args['max_iter']);
-                 if (!isNaN(actionMaxIter)) {
-                     workerVerboseLog(`[Worker] Overriding maxIterations with model action value: ${actionMaxIter}`);
+                 if (!isNaN(actionMaxIter) && options?.maxIterations === undefined) {
+                     workerVerboseLog(`[Worker] Using model action maxIterations: ${actionMaxIter}`);
                      options = { ...options, maxIterations: actionMaxIter };
                  }
-                 
+
                  const actionMaxAgg = Number(genAction.args['max_agg']);
-                 if (!isNaN(actionMaxAgg)) {
-                     workerVerboseLog(`[Worker] Overriding maxAgg with model action value: ${actionMaxAgg}`);
+                 if (!isNaN(actionMaxAgg) && options?.maxAgg === undefined) {
+                     workerVerboseLog(`[Worker] Using model action maxAgg: ${actionMaxAgg}`);
                      options = { ...options, maxAgg: actionMaxAgg };
                  }
-                 
+
                  const actionMaxStoich = Number(genAction.args['max_stoich']);
-                 if (!isNaN(actionMaxStoich)) {
-                    // For simple numeric max_stoich
-                     workerVerboseLog(`[Worker] Overriding maxStoich with model action value: ${actionMaxStoich}`);
-                     // Note: NetworkGenerator expects Map<string, number> or number, simplified here
+                 if (!isNaN(actionMaxStoich) && options?.maxStoich === undefined) {
+                     workerVerboseLog(`[Worker] Using model action maxStoich: ${actionMaxStoich}`);
                      options = { ...options, maxStoich: actionMaxStoich as any };
                  }
              }
@@ -1541,7 +1573,7 @@ if (typeof ctx.addEventListener === 'function') {
           // Call service
           const bnglSource = extractBnglSource(p, model);
           if (bnglSource) {
-            const netResp = await generateNetworkWithBng3({
+            const { netText } = await generateNetworkAndExportNetWithBng3({
               bnglSource,
               sourceName: model.name ?? 'inline.bngl',
               ...(mergedNetworkOptions.maxSpecies !== undefined
@@ -1556,26 +1588,8 @@ if (typeof ctx.addEventListener === 'function') {
               ...(mergedNetworkOptions.maxAgg !== undefined
                 ? { maxAgg: Number(mergedNetworkOptions.maxAgg) }
                 : {}),
-            });
-            if (netResp.status === 'limit' || netResp.provenance?.truncated) {
-              throw new Error(
-                `Network generation budget exceeded (${netResp.provenance?.truncation_reason ?? 'limit'}): ` +
-                `${netResp.species_count} species, ${netResp.reaction_count} reactions.`,
-              );
-            }
-            const netText = await exportTextWithBng3({
-              bnglSource,
-              sourceName: model.name ?? 'inline.bngl',
-              format: 'net',
-              generateNetwork: true,
-              ...(mergedNetworkOptions.maxSpecies !== undefined
-                ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) }
-                : {}),
-              ...(mergedNetworkOptions.maxReactions !== undefined
-                ? { maxReactions: Number(mergedNetworkOptions.maxReactions) }
-                : {}),
-              ...(mergedNetworkOptions.maxIter !== undefined
-                ? { maxIterations: Number(mergedNetworkOptions.maxIter) }
+              ...(mergedNetworkOptions.maxStoich !== undefined
+                ? { maxStoich: mergedNetworkOptions.maxStoich }
                 : {}),
             });
             const generatedModel = parseGeneratedNetIntoModel(modelWithOptions, netText);
