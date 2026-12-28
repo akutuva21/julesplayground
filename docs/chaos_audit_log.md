@@ -341,3 +341,31 @@ Observed outgoing Worker options and compared GDAT bytes from Export → Full re
 | Medium | In Trajectory Explorer run five SSA trajectories with seed 149. Change size to 50, method to PSA and end time to 7. Five UMAP points and Export remained without a settings warning. | `12e4a241` identified the previous five SSA runs, end time 40 and 80 steps. The downloaded manifest and all five GDATs matched the original run. Live scaling changes do not trigger a stale warning. |
 
 **Verification.** Six new cases failed on the base. All 38 focused tests, 1,183 fast tests, 933 full safe tests, Chromium WASM smoke, type-check, quick build, dist verification (103 JS chunks and seven BNG3 artifacts), suppression and dead-code gates passed. Changed files had zero lint errors. Workspace ESLint reported 167 errors elsewhere and full Knip listed existing debt. No test or budget was relaxed.
+
+## 2026-12-27 · Parameter scan ranges and sensitivity results
+
+Seed `2026-12-27-2abe0949f80840bd` combines the New York date with 64 random bits. Python Random chose a 1024 × 680 laptop viewport and shuffled the six categories below. Chromium used a local Vite production preview with local catalog fixtures. Supplementary probes ran at 1440 × 900. The newest eligible base was #1226 at `f14b91ca`. Checked the descriptions of #1215–1218, #1222–1226 and #1227–1233 for overlap. In particular, #1233 covers guidance for models with no parameters.
+
+### Journey
+
+The binding and catalysis fixture uses A(b,p~u) + B(a) ⇌ A(b!1,p~u).B(a!1) → A(b,p~p) + B(a), kf 0.1, kr 0.05, kcat 0.2, A0 100, B0 80, end 40, 80 steps. Its observables are FreeA, BoundAB and PhosA.
+
+1. **Persistence and sharing.** Saved SnapOne and SnapTwo and restored kf 0.1. Compared alpha01 to beta88, showing kf 0.1 → 0.88 and PhosA_NEW → PhosA. Edited kf to 0.42 and opened the generated link in a new page. Both load and full reload retained 0.42. Exported and re-imported BNGL (612 bytes) and SBML (4,304 bytes) with Run enabled. Downloaded NET, ODE and current-view GDAT.
+2. **Analysis.** Loaded the GDAT into Parameter Estimation. All 81 time points and three observables matched. Nelder–Mead reported RMSE 1.16e-7 and “Did not converge”. The known upstream budget overrun persisted (51 evaluations requested as 50, warning visible, tracked in #1222). Ran 1D and 2D Parameter Scan, Steady State, Local Sensitivity, Bifurcation and What-If Compare. Switching to the X/Y model cleared the scan curve and previous labels. Tried Temporal Firing Analysis. Opened Sobol, Profile Likelihood, ABC-SMC, Flux, Verification, PK/PD and Jupyter Export without running them.
+3. **Visualizations.** Zoomed to 3–30, toggled the legend from three curves to two and tested log scale. Inspected Contact Map, Regulatory, Reaction, Rules, Influence, Network Analysis and Rule Cartoons. Used Model Explorer in 2D and 3D (426 models), rotated and zoomed the canvas, ran a Trajectory Explorer ensemble and clicked a UMAP point.
+4. **Editor.** A slider changed source and chart. Running directly after editing kf to 5 updated the curve. Renaming PhosA updated the legend. Invalid BNGL cleared the three curves, disabled Run and marked lines 4, 4, 7 and 10. Recovered valid code and opened Designer.
+5. **Solvers.** ODE, SSA, NFsim, PLA, PSA and Auto each drew three curves. Switched to Network during rapid runs. Increased A0/B0 to 5,000,000/4,000,000 and edited kf to 0.98 while SSA was running. Cancel showed “Simulation cancelled.” Undo and redo returned 0.1 and 0.98. A rapid ODE rerun recovered three curves.
+6. **Tool initialization.** `npm run test:tool-init` passed ODE, SSA and NFsim. No `test:mcp-conformance` script is defined here.
+
+The main trace showed zero page errors or failed requests. The five console errors came from the deliberately broken model. Five 200 ms timeouts were optional textarea probes. No horizontal overflow was detected in Time Courses or Network with Explorer closed or open. Toggled dark mode.
+
+### Reproductions and rebuilt Chromium replay
+
+| Severity | Steps and evidence on #1226 | Verified behavior |
+|---|---|---|
+| High | In Parameter Scan choose kf. Type `1e` into Start value and click Run Scan. Chromium exposed an empty value with `badInput=true`, yet Run stayed enabled. The results table started at 9.00e-2, the placeholder. | `84182359` disabled Run and sent zero requests. Completing `1e-2` sent kf values from 0.01 to 0.11. Clearing the field still opts into the suggested bound. |
+| High | In 2D Scan choose kf and kr. Give kr bounds 0.005–0.025. Change the first axis to kr. The second selector silently changed to A0 and Run produced “Heatmap of FreeA across kr and A0” with the rate range on the initial amount. | `883b7e60` kept both kr selections and the bounds, disabled Run and showed “Select two different parameters for a 2D scan.” |
+| High | With kr on the second axis, enable Show species initial amounts, select direct A(b,p~u) on the first axis and enter 700–800. Hide species again. The first selector showed A0 with placeholders 90–110 but retained 700–800 and allowed Run. | `2d925288` cleared the hidden species bounds. The worker received A0 [90,95,100,105,110] and kr [0.005,0.01,0.015,0.02,0.025]. |
+| Medium | Run Local Sensitivity with all five parameters and log sensitivities. Uncheck kf and log sensitivities. “Selected: 4 / 5” appeared above “Rank: 5 / 5”, the kf row, “Std error (ln p)” and Export without a warning. | `6f895f93` identified the previous five-parameter log analysis for results and exports. Rerunning sent four names and `log_parameters=false`, gave rank 4/4 and cleared the warning. |
+
+**Local verification.** All seven new cases failed before their fixes. All 37 focused, 1,190 fast and 933 full safe tests passed, along with type-check, Chromium WASM smoke, quick build, dist verification (103 chunks, seven WASM artifacts), suppression and dead-code gates. Changed-file ESLint had zero errors and two existing warnings. Workspace lint reported 167 errors elsewhere. Full Knip listed existing unused code. No budgets, workflows or existing assertions were relaxed.
