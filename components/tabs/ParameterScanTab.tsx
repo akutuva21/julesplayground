@@ -312,7 +312,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     ? parameter1
     : (parameterNames[0] ?? '');
 
-  const effectiveParameter2 = (parameter2 && parameterNames.includes(parameter2) && parameter2 !== effectiveParameter1)
+  const effectiveParameter2 = (parameter2 && parameterNames.includes(parameter2))
     ? parameter2
     : (parameterNames.find((name) => name !== effectiveParameter1) ?? parameterNames[0] ?? '');
 
@@ -446,6 +446,9 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       axis: 1 as const,
       selected: effectiveParameter1,
       onSelect: (val: string) => {
+        // Keep the displayed second axis with its draft bounds. A collision
+        // belongs in validation, not a silent switch to a different quantity.
+        if (scanType === '2d') setParameter2(effectiveParameter2);
         setParameter1(val);
         setParam1Start('');
         setParam1End('');

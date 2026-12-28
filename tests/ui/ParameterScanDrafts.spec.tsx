@@ -44,4 +44,26 @@ describe('Parameter scan drafts', () => {
       expect(run.disabled).toBe(false);
     }
   });
+
+  it.each([true, false])('preserves the second range on an axis collision (explicit selection %s)', explicit => {
+    const run = openScan();
+    const first = screen.getByLabelText<HTMLSelectElement>('Parameter or species amount');
+    const second = screen.getByLabelText<HTMLSelectElement>('Second parameter or species amount');
+    const start = screen.getAllByLabelText<HTMLInputElement>('Start value')[1];
+    if (explicit) fireEvent.change(second, { target: { value: 'kr' } });
+    const original = second.value;
+    fireEvent.change(start, { target: { value: '0.005' } });
+    fireEvent.change(first, { target: { value: original } });
+    expect(second.value).toBe(original);
+    expect(start.value).toBe('0.005');
+    expect(run.disabled).toBe(true);
+    expect(screen.getByRole('alert').textContent).toContain('two different parameters');
+
+    fireEvent.change(first, { target: { value: 'kf' } });
+    expect(run.disabled).toBe(false);
+    expect(second.value).toBe(original);
+    expect(start.value).toBe('0.005');
+    fireEvent.change(second, { target: { value: 'kf' } });
+    expect(run.disabled).toBe(true);
+  });
 });
