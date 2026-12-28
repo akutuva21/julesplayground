@@ -91,7 +91,7 @@ async function exportTIFF(
   filename = 'figure.tiff',
 ): Promise<ExportResult> {
   const { widthPx, heightPx } = computePixelDims(svg, dpi, widthMm, heightMm);
-  const canvas = await renderSVGToCanvas(svg, widthPx, heightPx);
+  const canvas = await renderSVGToCanvas(svg, widthPx, heightPx, true);
 
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!ctx) throw new Error('Failed to get canvas 2d context');
@@ -100,6 +100,42 @@ async function exportTIFF(
   const tiffBytes = encodeTIFF(imageData.data, widthPx, heightPx, dpi);
   const blob = new Blob([tiffBytes as unknown as BlobPart], { type: 'image/tiff' });
   return { blob, filename, mimeType: 'image/tiff' };
+}
+
+/**
+ * Convert RGBA pixel buffer to opaque RGB by compositing semi-transparent and
+ * transparent pixels over white so RGB-only formats (TIFF, PDF, EPS) never
+ * turn transparent figure backgrounds black.
+ */
+function rgbaToRgbOverWhite(
+  rgba: Uint8ClampedArray | Uint8Array,
+  pixelCount?: number,
+): Uint8Array {
+  const availablePixels = Math.floor(rgba.length / 4);
+  const targetPixels = pixelCount !== undefined ? pixelCount : availablePixels;
+  const rgb = new Uint8Array(targetPixels * 3);
+  const count = Math.min(availablePixels, targetPixels);
+  for (let p = 0; p < count; p++) {
+    const i = p * 4;
+    const j = p * 3;
+    const a = rgba[i + 3];
+    if (a === 255) {
+      rgb[j] = rgba[i];
+      rgb[j + 1] = rgba[i + 1];
+      rgb[j + 2] = rgba[i + 2];
+    } else if (a === 0) {
+      rgb[j] = 255;
+      rgb[j + 1] = 255;
+      rgb[j + 2] = 255;
+    } else {
+      const alpha = a / 255;
+      const inv = 1 - alpha;
+      rgb[j] = Math.round(rgba[i] * alpha + 255 * inv);
+      rgb[j + 1] = Math.round(rgba[i + 1] * alpha + 255 * inv);
+      rgb[j + 2] = Math.round(rgba[i + 2] * alpha + 255 * inv);
+    }
+  }
+  return rgb;
 }
 
 /**
@@ -118,13 +154,8 @@ export function encodeTIFF(
   const rowBytes = width * samplesPerPixel;
   const stripSize = rowBytes * height;
 
-  // Convert RGBA -> RGB
-  const rgb = new Uint8Array(stripSize);
-  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
-    rgb[j] = rgba[i];
-    rgb[j + 1] = rgba[i + 1];
-    rgb[j + 2] = rgba[i + 2];
-  }
+  // Convert RGBA -> RGB composited over white
+  const rgb = rgbaToRgbOverWhite(rgba, width * height);
 
   // IFD entries -- we'll have 12 tags
   const numTags = 12;
@@ -234,24 +265,19 @@ async function exportPDF(
   const wPt = wMm * mmToPt;
   const hPt = hMm * mmToPt;
 
-  // Render to PNG first for embedding
+  // Render to canvas first for embedding (composite over white for opaque PDF RGB)
   const pngDpi = 300;
-  const wPx = Math.round(wMm * pngDpi / 25.4);
-  const hPx = Math.round(hMm * pngDpi / 25.4);
-  const canvas = await renderSVGToCanvas(svg, wPx, hPx);
+  const wPx = Math.max(1, Math.round(wMm * pngDpi / 25.4));
+  const hPx = Math.max(1, Math.round(hMm * pngDpi / 25.4));
+  const canvas = await renderSVGToCanvas(svg, wPx, hPx, true);
 
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!ctx) throw new Error('Failed to get canvas 2d context');
   const imageData = ctx.getImageData(0, 0, wPx, hPx);
 
-  // Extract RGB stream (no alpha for PDF)
-  const rgbLen = wPx * hPx * 3;
-  const rgbStream = new Uint8Array(rgbLen);
-  for (let i = 0, j = 0; i < imageData.data.length; i += 4, j += 3) {
-    rgbStream[j] = imageData.data[i];
-    rgbStream[j + 1] = imageData.data[i + 1];
-    rgbStream[j + 2] = imageData.data[i + 2];
-  }
+  // Extract RGB stream composited over white (no alpha for PDF DeviceRGB)
+  const rgbStream = rgbaToRgbOverWhite(imageData.data, wPx * hPx);
+  const rgbLen = rgbStream.length;
 
   // Build PDF
   const encoder = new TextEncoder();
@@ -359,16 +385,17 @@ async function exportEPS(
   const wPt = Math.round(wMm * mmToPt);
   const hPt = Math.round(hMm * mmToPt);
 
-  // Render to canvas and get pixel data
+  // Render to canvas and get pixel data (composite over white for opaque EPS RGB)
   const pngDpi = 300;
-  const wPx = Math.round(wMm * pngDpi / 25.4);
-  const hPx = Math.round(hMm * pngDpi / 25.4);
-  const canvas = await renderSVGToCanvas(svg, wPx, hPx);
+  const wPx = Math.max(1, Math.round(wMm * pngDpi / 25.4));
+  const hPx = Math.max(1, Math.round(hMm * pngDpi / 25.4));
+  const canvas = await renderSVGToCanvas(svg, wPx, hPx, true);
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!ctx) throw new Error('Failed to get canvas 2d context');
   const imageData = ctx.getImageData(0, 0, wPx, hPx);
+  const rgbStream = rgbaToRgbOverWhite(imageData.data, wPx * hPx);
 
-  // Build EPS with embedded RGB image using ASCII85 or hex encoding
+  // Build EPS with embedded RGB image using hex encoding
   const lines: string[] = [];
   lines.push('%!PS-Adobe-3.0 EPSF-3.0');
   lines.push(`%%BoundingBox: 0 0 ${wPt} ${hPt}`);
@@ -381,15 +408,16 @@ async function exportEPS(
   lines.push('%%Page: 1 1');
   lines.push('gsave');
   lines.push(`${(wMm * mmToPt).toFixed(4)} ${(hMm * mmToPt).toFixed(4)} scale`);
+  lines.push(`/picstr ${wPx * 3} string def`);
   lines.push(`${wPx} ${hPx} 8 [${wPx} 0 0 -${hPx} 0 ${hPx}]`);
-  lines.push('{currentfile 3 mul string readhexstring pop} false 3 colorimage');
+  lines.push('{currentfile picstr readhexstring pop} false 3 colorimage');
 
   // Encode pixel data as hex (pairs of hex digits, RGB only)
   const hexChars = '0123456789abcdef';
   let hexLine = '';
-  for (let i = 0; i < imageData.data.length; i += 4) {
+  for (let i = 0; i < rgbStream.length; i += 3) {
     for (let c = 0; c < 3; c++) {
-      const v = imageData.data[i + c];
+      const v = rgbStream[i + c];
       hexLine += hexChars[v >> 4] + hexChars[v & 0x0f];
     }
     // Keep lines under ~72 chars for PS spec
@@ -465,22 +493,39 @@ interface SVGDims {
 }
 
 export function extractSVGDims(svg: string): SVGDims {
+  // Inspect only the opening <svg ...> tag so nested child elements cannot override dimensions
+  const rootTagMatch = svg.match(/<svg\b[^>]*>/i);
+  const rootTag = rootTagMatch ? rootTagMatch[0] : svg;
+
   // Try width/height in mm
-  const wMmMatch = svg.match(/\bwidth\s*=\s*"([\d.]+)mm"/);
-  const hMmMatch = svg.match(/\bheight\s*=\s*"([\d.]+)mm"/);
+  const wMmMatch = rootTag.match(/\bwidth\s*=\s*"([\d.]+)mm"/);
+  const hMmMatch = rootTag.match(/\bheight\s*=\s*"([\d.]+)mm"/);
   if (wMmMatch && hMmMatch) {
     const wMm = parseFloat(wMmMatch[1]);
     const hMm = parseFloat(hMmMatch[1]);
-    return { widthMm: wMm, heightMm: hMm, widthPx: wMm * MM_TO_PX, heightPx: hMm * MM_TO_PX };
+    if (wMm > 0 && hMm > 0) {
+      return { widthMm: wMm, heightMm: hMm, widthPx: wMm * MM_TO_PX, heightPx: hMm * MM_TO_PX };
+    }
   }
 
   // Try viewBox
-  const vbMatch = svg.match(/viewBox\s*=\s*"([^"]+)"/);
+  const vbMatch = rootTag.match(/viewBox\s*=\s*"([^"]+)"/);
   if (vbMatch) {
     const parts = vbMatch[1].trim().split(/[\s,]+/).map(Number);
-    if (parts.length >= 4) {
+    if (parts.length >= 4 && parts[2] > 0 && parts[3] > 0) {
       const wPx = parts[2];
       const hPx = parts[3];
+      return { widthMm: wPx / MM_TO_PX, heightMm: hPx / MM_TO_PX, widthPx: wPx, heightPx: hPx };
+    }
+  }
+
+  // Try width/height in px or unitless user units
+  const wPxMatch = rootTag.match(/\bwidth\s*=\s*"([\d.]+)(?:px)?"/);
+  const hPxMatch = rootTag.match(/\bheight\s*=\s*"([\d.]+)(?:px)?"/);
+  if (wPxMatch && hPxMatch) {
+    const wPx = parseFloat(wPxMatch[1]);
+    const hPx = parseFloat(hPxMatch[1]);
+    if (wPx > 0 && hPx > 0) {
       return { widthMm: wPx / MM_TO_PX, heightMm: hPx / MM_TO_PX, widthPx: wPx, heightPx: hPx };
     }
   }
@@ -499,8 +544,8 @@ function computePixelDims(
   const wMm = widthMm ?? dims.widthMm;
   const hMm = heightMm ?? dims.heightMm;
   return {
-    widthPx: Math.round(wMm * dpi / 25.4),
-    heightPx: Math.round(hMm * dpi / 25.4),
+    widthPx: Math.max(1, Math.round(wMm * dpi / 25.4)),
+    heightPx: Math.max(1, Math.round(hMm * dpi / 25.4)),
   };
 }
 
@@ -512,6 +557,7 @@ function renderSVGToCanvas(
   svg: string,
   widthPx: number,
   heightPx: number,
+  opaqueBackground = false,
 ): Promise<HTMLCanvasElement | OffscreenCanvas> {
   return new Promise((resolve, reject) => {
     // Use Blob URL instead of deprecated btoa(unescape(...)) for Unicode safety
@@ -528,6 +574,10 @@ function renderSVGToCanvas(
       if (!ctx) {
         reject(new Error('Failed to create canvas 2d context'));
         return;
+      }
+      if (opaqueBackground) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, widthPx, heightPx);
       }
       ctx.drawImage(img, 0, 0, widthPx, heightPx);
       resolve(canvas);
