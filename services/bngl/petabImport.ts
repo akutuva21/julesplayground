@@ -108,28 +108,31 @@ function parseSimpleYAML(text: string): Record<string, unknown> {
 }
 
 function parseTSV(text: string): Record<string, string>[] {
-  // ⚡ Bolt: Use zero-allocation index scanning instead of .split('\n').map().filter()
+  const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const lines: string[] = [];
   let startIdx = 0;
-  const len = text.length;
+  const len = cleanText.length;
   while (startIdx < len) {
-    let endIdx = text.indexOf('\n', startIdx);
+    let endIdx = cleanText.indexOf('\n', startIdx);
     if (endIdx === -1) endIdx = len;
-    let s = startIdx;
-    let e = endIdx;
-    while (s < e && text.charCodeAt(s) <= 32) s++;
-    while (e > s && text.charCodeAt(e - 1) <= 32) e--;
-    if (s < e && text.charCodeAt(s) !== 35) { // 35 is '#'
-      lines.push(text.substring(s, e));
+    const lineEnd = endIdx > startIdx && cleanText.charCodeAt(endIdx - 1) === 13 ? endIdx - 1 : endIdx;
+    const rawLine = cleanText.substring(startIdx, lineEnd);
+    const trimmed = rawLine.trim();
+    if (trimmed.length > 0 && trimmed.charCodeAt(0) !== 35) { // 35 is '#'
+      // Preserve leading/trailing tabs so empty first/last TSV columns do not shift.
+      lines.push(rawLine);
     }
     startIdx = endIdx + 1;
   }
 
   if (lines.length < 2) return [];
 
+  const isTabDelimited = lines[0].includes('\t');
   const splitColumns = (line: string): string[] => {
     // PEtab is tab-delimited, but users often paste whitespace-delimited blocks.
-    const parts = line.includes('\t') ? line.split('\t') : line.split(/\s+/);
+    const parts = isTabDelimited || line.includes('\t')
+      ? line.split('\t')
+      : line.trim().split(/\s+/);
     return parts.map((part) => part.trim());
   };
 
@@ -169,13 +172,13 @@ function parseParameters(files: Map<string, string>): PEtabParameter[] {
   const parameters: PEtabParameter[] = [];
 
   for (const row of paramRows) {
-    const parameterId = row.parameterId ?? row.parameterID ?? row.id ?? '';
+    const parameterId = row.parameterId || row.parameterID || row.id || '';
     if (!parameterId || parameters.some(p => p.parameterId === parameterId)) {
       throw new Error('Expected unique PEtab parameter IDs.');
     }
 
     const estimate = row.estimate === '1' || row.estimate === 'true' || row.estimate === 'True';
-    const scale = (row.parameterScale ?? 'lin') as 'lin' | 'log' | 'log10';
+    const scale = (row.parameterScale || 'lin') as 'lin' | 'log' | 'log10';
 
     const lowerBound = measurementNumber(row.lowerBound);
     const upperBound = measurementNumber(row.upperBound);
@@ -212,7 +215,7 @@ function parseMeasurements(files: Map<string, string>): ExperimentalDataPoint[] 
   const rawMeasurements: PEtabMeasurementRow[] = [];
 
   for (const row of measRows) {
-    const observableId = row.observableId ?? row.observableID ?? '';
+    const observableId = row.observableId || row.observableID || '';
     const time = measurementNumber(row.time);
     const measurement = measurementNumber(row.measurement);
     if (!observableId || !Number.isFinite(time) || !Number.isFinite(measurement)) {
@@ -224,7 +227,7 @@ function parseMeasurements(files: Map<string, string>): ExperimentalDataPoint[] 
 
     rawMeasurements.push({
       observableId,
-      simulationConditionId: row.simulationConditionId ?? row.conditionId ?? 'default',
+      simulationConditionId: row.simulationConditionId || row.conditionId || 'default',
       time,
       measurement,
       noiseParameters: row.noiseParameters,
@@ -271,14 +274,14 @@ function parseObservables(files: Map<string, string>): PEtabObservable[] {
   if (obsText) {
     const obsRows = parseTSV(obsText);
     for (const row of obsRows) {
-      const observableId = row.observableId ?? row.observableID ?? '';
+      const observableId = row.observableId || row.observableID || '';
       if (!observableId) continue;
       observables.push({
         observableId,
-        observableFormula: row.observableFormula ?? observableId,
-        observableTransformation: (row.observableTransformation ?? 'lin') as 'lin' | 'log' | 'log10',
-        noiseFormula: row.noiseFormula ?? '1',
-        noiseDistribution: (row.noiseDistribution ?? 'normal') as 'normal' | 'laplace',
+        observableFormula: row.observableFormula || observableId,
+        observableTransformation: (row.observableTransformation || 'lin') as 'lin' | 'log' | 'log10',
+        noiseFormula: row.noiseFormula || '1',
+        noiseDistribution: (row.noiseDistribution || 'normal') as 'normal' | 'laplace',
       });
     }
   }
