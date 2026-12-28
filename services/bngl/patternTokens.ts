@@ -37,8 +37,11 @@ export interface BindingRequirement {
  */
 function stripCompartment(token: string): string {
     return token
-        .replace(/^@[A-Za-z0-9_]+:/, '') // leading  @Comp:Mol
-        .replace(/@[A-Za-z0-9_]+$/, '')  // trailing Mol@Comp
+        .trim()
+        .replace(/^\$\s*/, '')             // leading $Mol (fixed species)
+        .replace(/^@[A-Za-z0-9_]+::?/, '') // leading @Comp:Mol or @Comp::Mol
+        .replace(/^\$\s*/, '')             // @Comp:$Mol or @Comp::$Mol
+        .replace(/@[A-Za-z0-9_]+$/, '')    // trailing Mol@Comp
         .trim();
 }
 
@@ -95,21 +98,18 @@ export function parseMoleculeTokens(pattern: string): MoleculeToken[] {
                 const trimmed = part.trim();
                 if (trimmed.length === 0) continue;
 
-                let compName = trimmed;
-                let state: string | undefined;
-                let bondLabel: string | undefined;
+                const bangIdx = trimmed.indexOf('!');
+                const tildeIdx = trimmed.indexOf('~');
+                let nameEnd = trimmed.length;
+                if (bangIdx !== -1 && bangIdx < nameEnd) nameEnd = bangIdx;
+                if (tildeIdx !== -1 && tildeIdx < nameEnd) nameEnd = tildeIdx;
+                const compName = trimmed.substring(0, nameEnd);
 
-                const bangIdx = compName.indexOf('!');
-                if (bangIdx !== -1) {
-                    bondLabel = compName.substring(bangIdx + 1);
-                    compName = compName.substring(0, bangIdx);
-                }
+                const stateMatch = trimmed.match(/~([^!]+)/);
+                const state = stateMatch ? stateMatch[1] : undefined;
 
-                const tildeIdx = compName.indexOf('~');
-                if (tildeIdx !== -1) {
-                    state = compName.substring(tildeIdx + 1);
-                    compName = compName.substring(0, tildeIdx);
-                }
+                const bondMatch = trimmed.match(/!([^~]+)/);
+                const bondLabel = bondMatch ? bondMatch[1] : undefined;
 
                 components.push({ name: compName.trim(), state, bondLabel });
             }

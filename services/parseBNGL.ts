@@ -190,7 +190,7 @@ const splitProductsAndRates = (segment: string, parameters: Record<string, numbe
     // Check what this token looks like
     const isNumber = !Number.isNaN(parseFloat(cleaned));
     const isParam = Object.prototype.hasOwnProperty.call(parameters, cleaned);
-    const isKeyword = /^(exclude_reactants|include_reactants|DeleteMolecules|MoveMolecules)/.test(cleaned);
+    const isKeyword = /^(exclude_reactants|include_reactants|exclude_products|include_products|DeleteMolecules|MoveMolecules|MoveConnected|TotalRate)\b/.test(cleaned);
     const isMolecule = looksLikeMolecule(cleaned);
     
     // Check for comma-separated rate pair like "kp2,km2" (bidirectional rule rates)
@@ -456,48 +456,66 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
     reactionRules: [],
   } as BNGLModel;
 
+  const substituteParams = (rawExpr: string, resolved: Map<string, number>): string => {
+    let evalExpr = rawExpr.replace(/\*\*/g, '^');
+    const sortedResolved = Array.from(resolved.entries()).sort((a, b) => b[0].length - a[0].length);
+    for (const [resolvedName, resolvedValue] of sortedResolved) {
+      const escaped = resolvedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      evalExpr = evalExpr.replace(new RegExp(`\\b${escaped}\\b`, 'g'), `(${resolvedValue.toString()})`);
+    }
+    evalExpr = evalExpr.replace(/\b_pi\b/g, `(${String(Math.PI)})`);
+    evalExpr = evalExpr.replace(/\b_e\b/g, `(${String(Math.E)})`);
+    return evalExpr;
+  };
+
   const paramsContent = getBlockContent('parameters', code);
   if (paramsContent) {
-    // First pass: collect all parameter expressions (may reference other params)
+    // First pass: collect all parameter expressions following BNG2 ParamList::readString:
+    //   [index] [label:] name [=] Expression
     const paramExpressions = new Map<string, string>();
     for (const line of paramsContent.split(LINE_SPLIT_REGEX)) {
       maybeCancel();
       const cleaned = cleanLine(line);
       if (cleaned) {
-        const parts = cleaned.split(/\s+/);
-        if (parts.length >= 2 && isSafeRecordKey(parts[0])) {
-          // Store the raw expression (could be a number or another parameter name or math expression)
-          paramExpressions.set(parts[0], parts.slice(1).join(' '));
+        const withoutIndex = cleaned.replace(/^\d+\s+/, '');
+        const withoutLabel = withoutIndex.replace(/^[A-Za-z_]\w*\s*:\s+/, '');
+        const paramMatch = withoutLabel.match(/^([A-Za-z_]\w*)(?:\s*=\s*|\s+)(.+)$/);
+        if (paramMatch && isSafeRecordKey(paramMatch[1])) {
+          paramExpressions.set(paramMatch[1], paramMatch[2].trim());
         }
       }
     }
-    
-    // Second pass: resolve parameter expressions
-    // We may need multiple passes for dependencies like a = b, b = c, c = 1
+
+    // Second pass: resolve parameter expressions (supporting forward references)
     const resolvedParams = new Map<string, number>();
-    const maxPasses = 10;
+    const maxPasses = Math.max(10, paramExpressions.size + 1);
     for (let pass = 0; pass < maxPasses; pass++) {
       let allResolved = true;
+      let progress = false;
       for (const [name, expr] of paramExpressions.entries()) {
         if (resolvedParams.has(name)) continue;
-        
-        // Try to evaluate the expression using already resolved params
-        let evalExpr = expr;
-        const sortedResolved = Array.from(resolvedParams.entries()).sort((a, b) => b[0].length - a[0].length);
-        for (const [resolvedName, resolvedValue] of sortedResolved) {
-          const escaped = resolvedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          evalExpr = evalExpr.replace(new RegExp(`\\b${escaped}\\b`, 'g'), resolvedValue.toString());
+
+        // Defer evaluation if expression references another declared parameter not yet resolved
+        let hasUnresolvedDep = false;
+        for (const depName of paramExpressions.keys()) {
+          if (depName === name || resolvedParams.has(depName)) continue;
+          const escapedDep = depName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`\\b${escapedDep}\\b`).test(expr)) {
+            hasUnresolvedDep = true;
+            break;
+          }
         }
-        
-        // Convert BNGL operators to JavaScript
-        evalExpr = evalExpr.replace(/\^/g, '**');  // Power operator
-        evalExpr = evalExpr.replace(/\b_pi\b/g, String(Math.PI));
-        evalExpr = evalExpr.replace(/\b_e\b/g, String(Math.E));
-        
+        if (hasUnresolvedDep) {
+          allResolved = false;
+          continue;
+        }
+
+        const evalExpr = substituteParams(expr, resolvedParams);
         try {
           const value = SafeExpressionEvaluator.evaluateConstant(evalExpr);
           if (typeof value === 'number' && !isNaN(value) && isFinite(value)) {
             resolvedParams.set(name, value);
+            progress = true;
             logDebug('[parseBNGL] parameter', name, value);
           } else {
             allResolved = false;
@@ -506,9 +524,9 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
           allResolved = false;
         }
       }
-      if (allResolved) break;
+      if (allResolved || !progress) break;
     }
-    
+
     // Copy resolved params to model
     Object.assign(model.parameters, Object.fromEntries(resolvedParams));
   }
@@ -609,22 +627,55 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
   const compartmentsContent = getBlockContent('compartments', code);
   if (compartmentsContent) {
     model.compartments = [];
+    const knownCompartments = new Set<string>();
+    const paramMapForCompartments = new Map(Object.entries(model.parameters));
     for (const rawLine of compartmentsContent.split(LINE_SPLIT_REGEX)) {
       maybeCancel();
       const cleaned = cleanLine(rawLine);
       if (!cleaned) continue;
-      const parts = cleaned.split(/\s+/).filter(Boolean);
-      // Expect at least name dim size
-      if (parts.length >= 3) {
-        const name = parts[0];
-        const dimension = parseInt(parts[1], 10) || 3;
-        // size may be a parameter name; try to parse float, otherwise 1.0
-        const rawSize = parts[2];
-        const sizeVal = parseFloat(rawSize);
-        const size = Number.isNaN(sizeVal) ? 1.0 : sizeVal;
-        const parent = parts[3];
-        model.compartments.push({ name, dimension, size, parent });
+      const withoutLabel = cleaned.replace(/^[A-Za-z_]\w*\s*:\s+/, '');
+      const compMatch = withoutLabel.match(/^([A-Za-z_]\w*)\s+(\d+)\s+(.+)$/);
+      if (!compMatch) continue;
+      const name = compMatch[1];
+      const dimension = parseInt(compMatch[2], 10) || 3;
+      let sizeExpr = compMatch[3].trim();
+      let parent: string | undefined;
+
+      // Mirror BNG2 CompartmentList::readString: split trailing parent compartment token
+      const trailingMatch = sizeExpr.match(/^(.*\S)\s+([A-Za-z_]\w*)$/);
+      if (trailingMatch) {
+        const [, candidateSize, candidateParent] = trailingMatch;
+        const isKnownParent = knownCompartments.has(candidateParent);
+        const isStandaloneParent =
+          !Object.prototype.hasOwnProperty.call(model.parameters, candidateParent) &&
+          candidateParent !== '_pi' &&
+          candidateParent !== '_e' &&
+          !/[+\-*/^(,]$/.test(candidateSize.trim());
+        if (isKnownParent || isStandaloneParent) {
+          sizeExpr = candidateSize.trim();
+          parent = candidateParent;
+        }
       }
+
+      let size = 1.0;
+      const directNum = Number(sizeExpr);
+      if (sizeExpr !== '' && Number.isFinite(directNum)) {
+        size = directNum;
+      } else {
+        try {
+          const evalExpr = substituteParams(sizeExpr, paramMapForCompartments);
+          const compiled = SafeExpressionEvaluator.compile(evalExpr, []);
+          const evaluated = compiled({});
+          if (typeof evaluated === 'number' && Number.isFinite(evaluated)) {
+            size = evaluated;
+          }
+        } catch {
+          size = 1.0;
+        }
+      }
+
+      knownCompartments.add(name);
+      model.compartments.push({ name, dimension, size, parent });
     }
   }
 
@@ -653,8 +704,8 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
   }
 
   // Parse functions block
-  // Function syntax: function_name(args) expression
-  // Example: gene_Wip1_activity() (q0_wip1 + q1_wip1*p53_arr^h)/(q2 + q0_wip1 + q1_wip1*p53_arr^h)
+  // Function syntax: [index] function_name(args) [=] expression
+  // Example: gene_Wip1_activity() = (q0_wip1 + q1_wip1*p53_arr^h)/(q2 + q0_wip1 + q1_wip1*p53_arr^h)
   const functionsContent = getBlockContent('functions', code);
   if (functionsContent) {
     model.functions = [];
@@ -662,10 +713,10 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
       maybeCancel();
       const cleaned = cleanLine(line);
       if (!cleaned) continue;
-      
-      // Match: function_name(arg1, arg2, ...) expression
-      // Args can be empty (zero-argument function)
-      const funcMatch = cleaned.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(.+)$/);
+
+      const withoutIndex = cleaned.replace(/^\d+\s+/, '');
+      // Match: function_name(arg1, arg2, ...) [=] expression (strip single '=' per BNG2 Function::readString)
+      const funcMatch = withoutIndex.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:=(?!=)\s*)?(.+)$/);
       if (funcMatch) {
         const name = funcMatch[1];
         const argsStr = funcMatch[2].trim();
@@ -769,8 +820,17 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
         let current = '';
         let depth = 0;
 
-        // Keywords that should be split on whitespace
-        const keywords = ['exclude_reactants', 'include_reactants', 'DeleteMolecules', 'MoveMolecules', 'TotalRate'];
+        // Keywords that should be split on whitespace (BNG2 RxnRule::readString modifiers)
+        const keywords = [
+          'exclude_reactants',
+          'include_reactants',
+          'exclude_products',
+          'include_products',
+          'DeleteMolecules',
+          'MoveMolecules',
+          'MoveConnected',
+          'TotalRate',
+        ];
 
         for (let i = 0; i < chunk.length; i++) {
           const ch = chunk[i];
@@ -786,7 +846,11 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
             let j = i + 1;
             while (j < chunk.length && /\s/.test(chunk[j])) j++;
             const remaining = chunk.substring(j);
-            const startsWithKeyword = keywords.some(kw => remaining.startsWith(kw));
+            const startsWithKeyword = keywords.some((kw) => {
+              if (!remaining.startsWith(kw)) return false;
+              const nextChar = remaining[kw.length];
+              return nextChar === undefined || /[\s(,]/.test(nextChar);
+            });
             
             if (startsWithKeyword && current.trim()) {
               // Split here - current token ends, keyword starts
@@ -810,12 +874,20 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
       const rateConstants: string[] = [];
 
       let deleteMolecules = false;
+      let moveConnected = false;
       let totalRate = false;
       allRateTokens.forEach(token => {
-        if (token.startsWith('exclude_reactants') || token.startsWith('include_reactants')) {
+        if (
+          token.startsWith('exclude_reactants') ||
+          token.startsWith('include_reactants') ||
+          token.startsWith('exclude_products') ||
+          token.startsWith('include_products')
+        ) {
           constraints.push(token);
         } else if (token === 'DeleteMolecules' || token === 'MoveMolecules') {
           deleteMolecules = true;
+        } else if (token === 'MoveConnected') {
+          moveConnected = true;
         } else if (token === 'TotalRate') {
           totalRate = true;
         } else {
@@ -840,6 +912,7 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
         reverseRate: isBidirectional ? reverseRateLabel : undefined,
         constraints,
         deleteMolecules,
+        ...(moveConnected ? { moveConnected: true } : {}),
         totalRate,
         comment: extractInlineComment(statement),
       });
