@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
@@ -9,7 +9,7 @@ import { formatYAxisTick } from '../charts/InteractiveLegend';
 import { formatValue } from '../../src/utils/formatValue';
 import { Card } from '../ui/Card';
 import { ResultsExportControl } from '../ResultsExportDialog';
-import { createSimulationResultsExportDescriptor } from '../../services/resultsExport';
+import type { ResultsExportDescriptor } from '../../services/resultsExport';
 
 export interface SteadyStateAssessment {
   fromSteadyStateRun: boolean;
@@ -134,8 +134,9 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
     [model],
   );
 
-  const exportDescriptor = useMemo(() => {
+  const getExportDescriptor = useCallback(async (): Promise<ResultsExportDescriptor | null> => {
     if (!results || !finalStateData) return null;
+    const { createSimulationResultsExportDescriptor } = await import('../../services/resultsExport');
     return createSimulationResultsExportDescriptor({
       results,
       modelSource,
@@ -220,7 +221,13 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
                   Last reported time point: t = {formatValue(finalStateData.time)}
                 </p>
               </div>
-              {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
+              {results && finalStateData && (
+                <ResultsExportControl
+                  getDescriptor={getExportDescriptor}
+                  analysisType="Steady-state analysis"
+                  className="px-3 py-1.5 text-xs"
+                />
+              )}
             </div>
           </div>
 

@@ -1,5 +1,5 @@
 import { secureRandom } from "../../src/utils/secureRandom";
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import type { ABCSMCProgress } from '../../services/analysis/inference/ABCSMC';
@@ -11,19 +11,12 @@ import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
 import { checkBounds } from '../../services/analysis/fitDiagnostics';
 import { observationMatrix, parseExperimentalData } from '../../src/services/data/experimentalData';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer
-} from 'recharts';
 import { formatValue } from '../../src/utils/formatValue';
 import { ResultsExportControl } from '../ResultsExportDialog';
-import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../../services/resultsExport';
+import type { ResultsExportDescriptor } from '../../services/resultsExport';
 import { toCsvTable } from '../../src/utils/download';
+
+const ABCSMCResultsChart = lazy(() => import('../charts/ABCSMCResultsChart'));
 
 interface ABCSMCTabProps {
   model: BNGLModel | null;
@@ -329,8 +322,9 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
     );
   }, [result]);
 
-  const exportDescriptor = useMemo(() => {
+  const getExportDescriptor = useCallback(async (): Promise<ResultsExportDescriptor | null> => {
     if (!result) return null;
+    const { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } = await import('../../services/resultsExport');
     const posteriorRows = Object.entries(result.posteriorSummary).map(([parameter, stats]) => ({
       parameter,
       posterior_mean: stats.mean,
@@ -659,7 +653,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
           <div className="flex items-center justify-between text-[10px]">
             <span className="text-slate-500 dark:text-slate-400">Observables: {observableNames.join(', ')}</span>
             {dataError ? (
-              <span className="text-red-500 font-bold">{dataError}</span>
+              <span className="text-red-700 dark:text-red-400 font-bold">{dataError}</span>
             ) : parsedData.length > 0 ? (
               <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
                 {sharedObsNames.length > 0 ? `✓ ${parsedData.length} TP | ${sharedObsNames.length} Matching Obs` : `⚠️ No matching observables!`}
@@ -673,26 +667,28 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                  <Card className="p-6 shadow-lg border-t-4 border-t-indigo-500">
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-                      <h4 className="text-lg font-black text-slate-800 dark:text-white uppercase tracking-tight">BNG3 Posterior Means</h4>
-                      {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
+                      <h3 className="text-lg font-black text-slate-800 dark:text-white uppercase tracking-tight">BNG3 Posterior Means</h3>
+                      <ResultsExportControl
+                        getDescriptor={getExportDescriptor}
+                        analysisType="ABC-SMC inference"
+                        className="px-3 py-1.5 text-xs"
+                      />
                     </div>
-                    <div className="h-[300px] w-full mt-4">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} margin={{ top: 10, right: 16, left: 10, bottom: 20 }}>
-                          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                          <XAxis dataKey="name" fontSize={11} />
-                          <YAxis fontSize={11} tickFormatter={(v) => formatValue(v)} />
-                          <Tooltip formatter={(val) => [formatValue(typeof val === 'number' ? val : Number(val ?? 0)), 'Posterior Mean']} />
-                          <Bar dataKey="mean" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
+                    <Suspense
+                      fallback={
+                        <div className="h-[300px] w-full mt-4 flex items-center justify-center text-xs text-slate-600 dark:text-slate-300">
+                          Loading posterior chart…
+                        </div>
+                      }
+                    >
+                      <ABCSMCResultsChart data={chartData} />
+                    </Suspense>
                   </Card>
 
                   <Card className="p-6 border-l-4 border-l-indigo-500 shadow-xl overflow-hidden animate-in fade-in slide-in-from-right-4 duration-500">
                     <div className="flex items-center justify-between mb-6">
                       <h3 className="font-bold text-slate-800 dark:text-slate-100 text-base">Inference Metrics</h3>
-                      <div className="px-3 py-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 rounded-full text-[10px] font-bold ring-1 ring-indigo-200 uppercase">
+                      <div className="px-3 py-1 bg-indigo-50 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-200 rounded-full text-[10px] font-bold ring-1 ring-indigo-200 dark:ring-indigo-700 uppercase">
                         {result.numParticles} returned particles
                       </div>
                     </div>
@@ -745,10 +741,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             </div>
 
             <Card className="p-6">
-              <h4 className="text-base font-bold text-slate-800 dark:text-slate-100 mb-6 flex items-center gap-2">
+              <h3 className="text-base font-bold text-slate-800 dark:text-slate-100 mb-6 flex items-center gap-2">
                  Detailed Parameter Statistics
-                 <div className="h-px flex-1 bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 ml-2" />
-              </h4>
+                 <div className="h-px flex-1 bg-slate-100 dark:bg-slate-800 ml-2" />
+              </h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>

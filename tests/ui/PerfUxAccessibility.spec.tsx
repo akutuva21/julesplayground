@@ -947,4 +947,48 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(closeBtn.className).toContain('dark:text-slate-300');
     expect(closeBtn.className).not.toContain('text-slate-400');
   });
+
+  it('uses theme-aware currentColor SVG ticks/grid in lazy ABCSMCResultsChart and ProfileLikelihoodChart', () => {
+    for (const relPath of [
+      'components/charts/ABCSMCResultsChart.tsx',
+      'components/charts/ProfileLikelihoodChart.tsx',
+    ]) {
+      const source = readFileSync(resolve(process.cwd(), relPath), 'utf8');
+      expect(source).toContain('dark:text-slate-200');
+      expect(source).toContain("fill: 'currentColor'");
+      expect(source).toContain('stroke="currentColor"');
+      expect(source).not.toContain('stroke="#f1f5f9"');
+    }
+  });
+
+  it('defers recharts and resultsExport off initial tab open for ABC-SMC, Profile Likelihood, Verification, and Steady State', () => {
+    for (const relPath of [
+      'components/tabs/ABCSMCTab.tsx',
+      'components/tabs/ProfileLikelihoodTab.tsx',
+    ]) {
+      const source = readFileSync(resolve(process.cwd(), relPath), 'utf8');
+      expect(source).not.toMatch(/from\s+['"]recharts['"]/);
+      expect(source).not.toMatch(/import\s+\{[^}]*\}\s+from\s+['"]\.\.\/\.\.\/services\/resultsExport['"]/);
+      expect(source).toContain("await import('../../services/resultsExport')");
+    }
+    for (const relPath of [
+      'components/tabs/VerificationTab.tsx',
+      'components/tabs/SteadyStateTab.tsx',
+    ]) {
+      const source = readFileSync(resolve(process.cwd(), relPath), 'utf8');
+      expect(source).not.toMatch(/import\s+\{[^}]*\}\s+from\s+['"]\.\.\/\.\.\/services\/resultsExport['"]/);
+      expect(source).toContain("await import('../../services/resultsExport')");
+    }
+  });
+
+  it('uses WCAG AA contrast in VerificationTab badges and ABCSMCTab dark-mode particle pill/headings', () => {
+    const verifSource = readFileSync(resolve(process.cwd(), 'components/tabs/VerificationTab.tsx'), 'utf8');
+    expect(verifSource).not.toContain('text-green-600');
+    expect(verifSource).toContain('text-green-700 dark:text-green-400');
+
+    const abcSource = readFileSync(resolve(process.cwd(), 'components/tabs/ABCSMCTab.tsx'), 'utf8');
+    expect(abcSource).toContain('dark:text-indigo-200');
+    expect(abcSource).toContain('BNG3 Posterior Means</h3>');
+    expect(abcSource).toContain('Detailed Parameter Statistics');
+  });
 });
