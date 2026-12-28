@@ -66,4 +66,28 @@ describe('Parameter scan drafts', () => {
     fireEvent.change(second, { target: { value: 'kf' } });
     expect(run.disabled).toBe(true);
   });
+
+  it.each([0, 1])('drops only hidden species bounds on axis index %i', index => {
+    const run = openScan();
+    const show = screen.getByRole('checkbox', { name: /show species initial amounts/i });
+    fireEvent.click(show);
+    const axes = [screen.getByLabelText<HTMLSelectElement>('Parameter or species amount'),
+      screen.getByLabelText<HTMLSelectElement>('Second parameter or species amount')];
+    fireEvent.change(axes[1 - index], { target: { value: 'kr' } });
+    fireEvent.change(axes[index], { target: { value: 'B' } });
+    const starts = screen.getAllByLabelText<HTMLInputElement>('Start value');
+    fireEvent.change(starts[1 - index], { target: { value: '0.005' } });
+    fireEvent.change(starts[index], { target: { value: '700' } });
+    fireEvent.change(screen.getAllByLabelText('End value')[index], { target: { value: '800' } });
+
+    fireEvent.click(show);
+    expect(axes[index].value).toBe('A0');
+    expect(screen.getAllByLabelText<HTMLInputElement>('Start value')[index].value).toBe('');
+    expect(screen.getAllByLabelText<HTMLInputElement>('End value')[index].value).toBe('');
+    expect(axes[1 - index].value).toBe('kr');
+    expect(starts[1 - index].value).toBe('0.005');
+    expect(run.disabled).toBe(false);
+    fireEvent.click(show);
+    expect(axes[index].value).toBe('A0');
+  });
 });

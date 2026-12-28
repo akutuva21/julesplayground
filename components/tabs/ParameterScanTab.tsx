@@ -482,6 +482,18 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   ];
 
 
+  const changeSpeciesVisibility = (show: boolean) => {
+    setShowAllSpeciesScans(show);
+    if (show) return;
+    // A hidden direct amount may fall back to an unrelated parameter.
+    // Reset only the axes losing their option, including an inactive 2D axis.
+    for (const { selected, onSelect } of scanAxes) {
+      if (parameterTypeMap[selected] === 'species' && Object.hasOwn(speciesToParameters, selected)) {
+        onSelect('');
+      }
+    }
+  };
+
   const scanValidation = validateParameterScanConfig({
     scanType,
     selectedObservable,
@@ -857,7 +869,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         <div>
             <div className="flex flex-wrap gap-4 items-center" role="radiogroup" aria-label="Scan dimension">
             <label className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
-              <input type="radio" value="1d" checked={scanType === '1d'} onChange={() => setScanType('1d')} aria-checked={scanType === '1d'} />
+              <input type="radio" value="1d" checked={scanType === '1d'} onChange={() => { setParameter2(effectiveParameter2); setScanType('1d'); }} aria-checked={scanType === '1d'} />
               1D Scan
             </label>
             <label className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
@@ -880,7 +892,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
               <input
                 type="checkbox"
                 checked={showAllSpeciesScans}
-                onChange={(evt) => setShowAllSpeciesScans(evt.target.checked)}
+                onChange={(evt) => changeSpeciesVisibility(evt.target.checked)}
                 className="rounded border-slate-300 dark:border-slate-600 text-primary focus:ring-primary"
               />
               Show species initial amounts
