@@ -16,6 +16,7 @@ export interface ReactionLike {
     reactants: string[];
     products: string[];
     name?: string;
+    isBidirectional?: boolean;
 }
 
 export interface DirectedEdge {
@@ -49,19 +50,26 @@ export function buildDirectedReactionGraph(
     const seen = new Set<string>();
     const edges: DirectedEdge[] = [];
 
-    for (const reaction of reactions) {
-        const reactantNodes = Array.from(new Set((reaction.reactants ?? []).flatMap(nodesOf)));
-        const productNodes = Array.from(new Set((reaction.products ?? []).flatMap(nodesOf)));
-        const label = labelOf ? labelOf(reaction) : undefined;
-
-        for (const from of reactantNodes) {
-            for (const to of productNodes) {
+    const emitDirection = (fromNodes: string[], toNodes: string[], label: string | undefined) => {
+        for (const from of fromNodes) {
+            for (const to of toNodes) {
                 if (from === to) continue;
                 const key = `${from}\u0000${to}\u0000${label ?? ''}`;
                 if (seen.has(key)) continue;
                 seen.add(key);
                 edges.push(label !== undefined ? { from, to, label } : { from, to });
             }
+        }
+    };
+
+    for (const reaction of reactions) {
+        const reactantNodes = Array.from(new Set((reaction.reactants ?? []).flatMap(nodesOf)));
+        const productNodes = Array.from(new Set((reaction.products ?? []).flatMap(nodesOf)));
+        const label = labelOf ? labelOf(reaction) : undefined;
+
+        emitDirection(reactantNodes, productNodes, label);
+        if (reaction.isBidirectional) {
+            emitDirection(productNodes, reactantNodes, label);
         }
     }
 

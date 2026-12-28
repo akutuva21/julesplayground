@@ -41,36 +41,47 @@ export function applyCytoscapeRuleOverlay(
   const molNameToId = new Map<string, string>();
   cy.nodes().forEach(node => {
     const nodeData = node.data();
-    // Molecule nodes have no '.' in their id and type 'molecule' or are
-    // group parents. In the contact map builder, molecule ids are numeric
-    // strings (0, 1, 2...) and their label is the molecule name.
-    if (
-      !nodeData.id.includes('.') &&
-      nodeData.label &&
-      !nodeData.id.startsWith('compartment_')
-    ) {
+    // Molecule nodes have type 'molecule' (or, in minimal test graphs without type,
+    // numeric IDs without '.' and not starting with 'compartment_').
+    const isMolecule =
+      nodeData.type === 'molecule' ||
+      (nodeData.type === undefined &&
+        !nodeData.id.includes('.') &&
+        !nodeData.id.startsWith('compartment_'));
+    if (isMolecule && nodeData.label) {
       molNameToId.set(nodeData.label, nodeData.id);
     }
   });
 
   // Build reverse lookup: "Mol.Comp" -> component node(s)
-  // A component node's parent is a molecule node, and its label is the
-  // component name.
+  // Only match actual component nodes whose parent is a molecule node so that
+  // state nodes ("comp.state") and compartmentalized molecules ("Comp.Mol")
+  // cannot collide with real "Mol.Comp" keys.
   const molCompToNodes = new Map<string, cytoscape.NodeCollection>();
   cy.nodes().forEach(node => {
     const nodeData = node.data();
-    if (nodeData.parent && nodeData.label) {
-      // Find parent molecule label
-      const parentNode = cy.getElementById(nodeData.parent);
-      const parentLabel = parentNode.data('label');
-      if (parentLabel) {
-        const key = `${parentLabel}.${nodeData.label}`;
-        const existing = molCompToNodes.get(key);
-        if (existing) {
-          molCompToNodes.set(key, existing.union(node));
-        } else {
-          molCompToNodes.set(key, cy.collection().union(node));
-        }
+    if (!nodeData.parent || !nodeData.label) return;
+    const isComponent =
+      nodeData.type === 'component' ||
+      (nodeData.type === undefined && nodeData.id.includes('.'));
+    if (!isComponent) return;
+
+    const parentNode = cy.getElementById(nodeData.parent);
+    if (parentNode.length === 0) return;
+    const parentData = parentNode.data();
+    const parentIsMolecule =
+      parentData.type === 'molecule' ||
+      (parentData.type === undefined && !String(parentData.id ?? '').startsWith('compartment_'));
+    if (!parentIsMolecule) return;
+
+    const parentLabel = parentData.label;
+    if (parentLabel) {
+      const key = `${parentLabel}.${nodeData.label}`;
+      const existing = molCompToNodes.get(key);
+      if (existing) {
+        molCompToNodes.set(key, existing.union(node));
+      } else {
+        molCompToNodes.set(key, cy.collection().union(node));
       }
     }
   });
@@ -146,17 +157,9 @@ export function applyCytoscapeRuleOverlay(
     }
   }
 
-  // Un-dim parent molecule aggregates for anything highlighted
+  // Un-dim all ancestor aggregates (component, molecule, compartment) for anything highlighted
   cy.nodes('.rule-center, .rule-context').forEach(node => {
-    const parent = node.parent();
-    if (parent.length > 0) {
-      parent.removeClass('rule-dimmed');
-      // Also un-dim grandparent (compartment or molecule)
-      const grandparent = parent.parent();
-      if (grandparent.length > 0) {
-        grandparent.removeClass('rule-dimmed');
-      }
-    }
+    node.ancestors().removeClass('rule-dimmed');
   });
 }
 
