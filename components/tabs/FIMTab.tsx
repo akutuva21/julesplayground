@@ -281,6 +281,12 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
     };
   }, [parameterNames, paramRuleMap, selected]);
 
+  const settingsChanged = result && (
+    result.settings.logarithmicParameters !== useLogParams ||
+    result.paramNames.length !== selected.length ||
+    result.paramNames.some(name => !selected.includes(name))
+  );
+
   const exportDescriptor = useMemo(() => {
     if (!result) return null;
     const rows = result.paramNames.map((name, idx) => ({
@@ -424,6 +430,15 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
           </div>
         </div>
       </Card>
+
+      {settingsChanged && (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+          Results and exports still show the previous analysis of {result.paramNames.length}{' '}
+          {result.paramNames.length === 1 ? 'parameter' : 'parameters'} using{' '}
+          {result.settings.logarithmicParameters ? 'log-parameter' : 'linear-parameter'} sensitivities.
+          Run Local Sensitivity Analysis again to apply your changes.
+        </p>
+      )}
 
       {result && (
         <Card className="space-y-4">

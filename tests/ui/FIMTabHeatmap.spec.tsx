@@ -22,6 +22,33 @@ describe('FIMTab FIMHeatmap integration', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('labels the previous matrix when selection or sensitivity scale changes', async () => {
+    vi.stubGlobal('Worker', class {});
+    vi.spyOn(bnglService, 'analyze').mockResolvedValue({
+      result: { parameterNames: ['kr', 'kf'], rank: 2, unidentifiableParameters: [] },
+      warnings: [],
+    });
+    render(<FIMTab model={MODEL} bnglText="begin model\nend model" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Run Local Sensitivity Analysis' }));
+    await screen.findByText('BNG3 FIM Results');
+    const warning = () => screen.queryByText(/previous analysis/i);
+    expect(warning()).toBeNull();
+
+    const kf = screen.getByRole('checkbox', { name: 'kf' });
+    fireEvent.click(kf);
+    expect(warning()?.textContent).toContain('2 parameters');
+    fireEvent.click(kf);
+    expect(warning()).toBeNull();
+
+    const scale = screen.getByRole('checkbox', { name: /Use log-parameter/ });
+    fireEvent.click(scale);
+    expect(warning()?.textContent).toContain('log-parameter');
+    expect(screen.getByText('Std error (ln p)')).toBeTruthy();
+    fireEvent.click(scale);
+    expect(warning()).toBeNull();
   });
 
   it('renders Correlation and Fisher Information heatmaps when BNG3 returns FIM matrices', async () => {
