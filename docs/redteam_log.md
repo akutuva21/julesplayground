@@ -309,4 +309,45 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
   - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
   - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1 in Chromium)
 
+---
+
+## 2026-12-28
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-28` (base: `fix/daily-redteam-2026-12-27`, previous stacked PR: `#1232`; deduplicated against all open PRs `#1215`–`#1235`)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-26 and 2026-12-27):
+  1. **Lane 2 — BNGL Parser, Serialization & SBML/Export Round-Trip** (`services/parseBNGL.ts`, `services/bngl/petabImport.ts`, `services/bngl/actionParser.ts`, `services/exportSedML.ts`, `services/exportOMEX.ts`, `src/utils/shareUrl.ts`, `src/services/routing/urlStateCodec.ts`)
+  2. **Lane 5 — Visualization & Graph Components** (`src/services/figure/FigureExporter.ts`, `services/bngl/patternTokens.ts`, `services/bngl/reactionGraph.ts`, `services/networkGraphPayload.ts`, `services/visualization/applyCytoscapeRuleOverlay.ts`)
+- **Verified Fixes (4)**:
+  1. **BNG2 grammar parity and `^` exponentiation failures in `parseBNGL`** (`services/parseBNGL.ts`; regression test: `tests/parser/parseBNGLGrammarParity.spec.ts`):
+     - `begin parameters` converted `^` to `**` before calling `SafeExpressionEvaluator.evaluateConstant` (which rejects `**` with `Unsupported binary operator: **`), silently zeroing every parameter expression using `^` (e.g., `2^3`, `a^2`, `10^-3`), dropped/zeroed valid BNG2 `ParamList::readString` syntax (`kon = 3`, `koff=0.25`, `1 kcat 4`, `lbl: km 0.5`), resolved forward references prematurely to `0`, and substituted negative values without parentheses.
+     - `begin compartments` called `parseFloat(parts[2])`, replacing parameterized/expression compartment sizes (`EC 3 V_ec`, `CP 3 2 * V_ec PM`) with `1.0`.
+     - `begin functions` left optional `=` separators attached to the function body (`= kon * Atot`), and `begin reaction rules` misclassified `exclude_products(...)`/`include_products(...)` as molecule products (dropping the rate) and left `MoveConnected` attached to the rate string (dropping reactions from `model.reactions`).
+     - Aligned parameter, compartment, function, and rule-modifier parsing with `BNG2.pl` (`ParamList.pm`, `CompartmentList.pm`, `Function.pm`, `RxnRule.pm`) and verified against local `BNG2.pl`.
+  2. **Leading-empty TSV column shift and false rejection of blank optional PEtab columns** (`services/bngl/petabImport.ts`; regression test: `tests/services/petabImportEdgeCases.spec.ts`):
+     - `parseTSV` trimmed leading and trailing characters with `charCodeAt <= 32`, which stripped `\t` (ASCII 9) from rows whose first column was empty (e.g., `preequilibrationConditionId` or `parameterName`), shifting every column left by one and corrupting/rejecting valid PEtab TSVs.
+     - `parseObservables`, `parseParameters`, and `parseMeasurements` used `??` on empty-string cells (`""`) produced by `parseTSV`, preventing PEtab spec defaults (`lin`, `normal`, `1`, `observableId`, `'default'`) from applying when optional columns were present and blank.
+     - Preserved leading/trailing tabs for tab-delimited files (determining delimiter from the header) and switched blank optional field fallbacks to `||`.
+  3. **Invalid PostScript in EPS figure export, blackened transparent RGB exports, and ignored `px`/unitless SVG dimensions** (`src/services/figure/FigureExporter.ts`; regression test: `tests/services/figure/FigureExporterRedteam.spec.ts`):
+     - `exportEPS` emitted `{currentfile 3 mul string readhexstring pop} false 3 colorimage`, attempting to multiply the `currentfile` file handle by `3` and failing in Ghostscript 10.08.0 with `Error: /typecheck in --colorimage--` (exit code 1). Replaced with `/picstr ${wPx * 3} string def` + `{currentfile picstr readhexstring pop}`. Verified exit code 0 in Ghostscript 10.08.0.
+     - `exportTIFF`, `exportPDF`, and `exportEPS` stripped alpha directly from transparent canvases (`[0, 0, 0, 0]` -> solid black); composited opaque RGB formats over white (`#ffffff`) while keeping PNG alpha intact.
+     - Scoped `extractSVGDims` to the opening `<svg ...>` tag and added `px`/unitless `width`/`height` parsing before falling back to hardcoded `178mm x 120mm`.
+  4. **Missing reverse edges on bidirectional rules, broken `@Comp::`/`$` pattern parsing in graph builders, and state/compartment key collisions in Cytoscape rule overlays** (`services/bngl/patternTokens.ts`, `services/bngl/reactionGraph.ts`, `services/visualization/applyCytoscapeRuleOverlay.ts`; regression test: `tests/visualization/graphPayloadAndOverlay.spec.ts`):
+     - `patternTokens.ts` stripped only single-colon `@Comp:` prefixes and never stripped fixed-species `$` prefixes (producing `:A` / `$A` that failed molecule lookups across `buildMolecularGraph`, `buildRegulatoryGraph`, `UnreachableRules`, and `bnglLinter`), and failed on bond-before-state components (`s!1~P`).
+     - `buildDirectedReactionGraph` ignored `isBidirectional`, dropping reverse edges (`products -> reactants`) from `buildRegulatoryGraph` for reversible rules.
+     - `applyCytoscapeRuleOverlay` indexed all parented nodes into `molCompToNodes` rather than only `component` nodes under `molecule` parents, causing state nodes (`comp.state`) and compartmentalized molecules (`Comp.Mol`) to collide with `Mol.Comp` keys and highlight untouched molecules as `.rule-center`, and only un-dimmed 2 ancestor levels instead of `node.ancestors()`.
+- **Probed Clean**:
+  - `tests/shareUrl.spec.ts` and `tests/urlStateCodec.spec.ts` (27/27 tests passing).
+  - `services/exportSedML.ts` and `services/exportOMEX.ts` method normalization and provenance handling.
+  - Note: `npm run test:share-link` timed out on `page.waitForFunction` in `scripts/playwright_share_link_test.mjs:133` (touches `App.tsx`, which is actively modified by open PR `#1233`; left untouched to avoid merge conflicts).
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors across all 10 modified/added `.ts` files)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched)
+  - `npm run test:fast`: PASS (143/143 files, 1,198/1,198 tests)
+  - `npm run test:full:safe`: PASS (106/106 files, 974/974 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1 in Chromium)
+  - Independent oracles: `BNG2.pl` EXIT 0 on test BNGL model; Ghostscript 10.08.0 (`gs -dBATCH -dNOPAUSE -dSAFER -sDEVICE=nullpage`) EXIT 0 on fixed EPS output (vs `/typecheck` EXIT 1 before fix).
+
+
 
