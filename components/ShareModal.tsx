@@ -18,7 +18,8 @@ const ShareModal: React.FC<ShareModalProps> = ({
     onModelNameChange,
     onClose,
 }) => {
-    const [copied, setCopied] = useState(false);
+    const [copyResult, setCopyResult] = useState<{ url: string; success: boolean } | null>(null);
+    const linkRef = useRef<HTMLInputElement>(null);
     const [nameInput, setNameInput] = useState(modelName ?? '');
     const [prevModelName, setPrevModelName] = useState(modelName);
 
@@ -47,13 +48,20 @@ const ShareModal: React.FC<ShareModalProps> = ({
         });
     }, [code, nameInput, modelId]);
 
+    const copied = copyResult?.url === shareUrl && copyResult.success;
+    const copyFailed = copyResult?.url === shareUrl && !copyResult.success;
+
     const handleCopy = useCallback(async () => {
         try {
             await navigator.clipboard.writeText(shareUrl);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch (err) {
-            console.error('Failed to copy:', err);
+            const result = { url: shareUrl, success: true };
+            setCopyResult(result);
+            setTimeout(() => setCopyResult(current => current === result ? null : current), 2000);
+        } catch {
+            if (linkRef.current?.value !== shareUrl) return;
+            linkRef.current.focus();
+            linkRef.current.select();
+            setCopyResult({ url: shareUrl, success: false });
         }
     }, [shareUrl]);
 
@@ -113,6 +121,7 @@ const ShareModal: React.FC<ShareModalProps> = ({
                         </label>
                         <div className="flex gap-2">
                             <input
+                                ref={linkRef}
                                 id={shareUrlId}
                                 type="text"
                                 readOnly
@@ -125,6 +134,11 @@ const ShareModal: React.FC<ShareModalProps> = ({
                                 {copied ? 'Copied!' : 'Copy'}
                             </Button>
                         </div>
+                        {copyFailed && (
+                            <p role="alert" className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                                Automatic copy failed. Press Ctrl+C or ⌘C to copy the selected link, or use your device’s Copy menu.
+                            </p>
+                        )}
                         <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
                             Anyone with this link can view and run this model.
                         </p>

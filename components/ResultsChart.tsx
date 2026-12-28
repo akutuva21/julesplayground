@@ -870,7 +870,13 @@ export const ResultsChart: React.FC<ResultsChartProps & {
             )}
             {/* Reset View Button */}
             <button
-              onClick={() => { setZoomHistory([]); setSelection(null); onVisibleSpeciesChange(new Set(speciesToPlot)); }}
+              onClick={() => {
+                setZoomHistory([]);
+                setSelection(null);
+                setFilterMode('all');
+                setSearchTerm('');
+                onVisibleSpeciesChange(new Set(plotSeriesKeys));
+              }}
               title="Reset zoom and visible series"
               className="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400"
             >
