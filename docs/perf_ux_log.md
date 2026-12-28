@@ -442,3 +442,48 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.6s`)
 - `npm run build:quick && npm run build:verify`: PASS (`108` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-26` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-28
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-28` stacked on `perf-ux/daily-opt-2026-12-27` (`c6b2d8ab`, PR `#1231`)
+- **Deduplication**: Avoided all files modified by open non-stack PRs `#1234`–`#1224`, `#1222`, `#1218`, `#1217`, and `#1215` (including `App.tsx`, `components/EditorPanel.tsx`, `components/tabs/{FIM,ParameterScan,Bifurcation,TrajectoryExplorer,Rules,SobolSensitivity,FluxAnalysis,NetworkAnalysis,ParameterEstimation,PKPD,TemporalAnalysis,VersionHistory}Tab.tsx`, `services/{bng3Loader,bnglWorker}.ts`, `package.json`, `package-lock.json`). A dark-mode `.recharts-tooltip-label` contrast finding in `PKPDTab.tsx` is deferred until `#1218` lands.
+
+### Tab Chunk Splitting & Single-Layout Cytoscape Graph Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-27`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Live Chromium JS transferred opening `Analysis → ABC-SMC` (5-round median) | 94,551 B | 52,718 B | **-41,833 B (-44.2%)** |
+| Live Chromium JS transferred opening `Analysis → Profile Likelihood` (5-round median) | 75,735 B | 50,791 B | **-24,944 B (-32.9%)** |
+| Live Chromium JS transferred opening `Analysis → Verification` (5-round median) | 60,285 B | 38,405 B | **-21,880 B (-36.3%)** |
+| Contact Map Cytoscape mounts & `fcose` layout passes (`10-mol / 18-rule` model) | 2 mounts / 2 layouts | 1 mount / 1 layout | **-1 mount (-50.0%)** |
+| Contact Map tab click → settled canvas (`10-mol / 18-rule` model, 5-round median) | 455.9 ms | 432.7 ms | **-23.2 ms (-5.1%)** |
+| Cold-load `DOMContentLoaded` / interactive (5-round interleaved median) | 38.88 ms / 77.64 ms | 39.35 ms / 77.83 ms | **+0.47 ms / +0.19 ms (parity)** |
+
+#### Changes
+1. **Eliminate double Cytoscape teardown/layout and defer dynamic contact-map snapshots & rule overlays (`components/tabs/ContactMapTab.tsx`, `components/tabs/RegulatoryTab.tsx`, `tests/ui/ContactMapTabPerf.spec.tsx`)**:
+   - Waited for the authoritative BNG3 WASM `exportText('contactmap')` / `exportText('regulatory')` JSON response when a registered model source and Web Worker are available (rendering a lightweight loading state while pending and falling back cleanly to local builders on error or in non-worker environments), eliminating duplicate Cytoscape instance teardown and redundant `fcose`/`dagre` layout passes.
+   - Deferred `buildContactMapSnapshots(results)` until the user enables `Dynamic` mode (using `speciesHeaders`/`speciesData` presence to render the toggle) and deferred `buildRuleOverlays` to compute only the currently selected rule overlay instead of parsing every rule on mount.
+2. **Lazy-load post-run Recharts charts and on-demand `resultsExport` (`components/charts/ABCSMCResultsChart.tsx`, `components/charts/ProfileLikelihoodChart.tsx`, `components/tabs/ABCSMCTab.tsx`, `components/tabs/ProfileLikelihoodTab.tsx`, `components/tabs/VerificationTab.tsx`, `components/tabs/SteadyStateTab.tsx`)**:
+   - Split post-run `BarChart` and `LineChart` views out of `ABCSMCTab` and `ProfileLikelihoodTab` behind `React.lazy` + `Suspense`, removing eager `BarChart` (`20.62 kB`), `ReferenceLine` (`3.73 kB`), and `CartesianChart` (`353.06 kB` when uncached) downloads on tab open before running analysis.
+   - Switched `ABCSMCTab`, `ProfileLikelihoodTab`, `VerificationTab`, and `SteadyStateTab` to pass an async `getDescriptor` callback to `ResultsExportControl` that dynamically imports `services/resultsExport` (`21.15 kB` raw / `7.43 kB` gzip) only when the user clicks Export.
+
+### Playwright UX, Dark-Mode SVG & Console Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across post-run interactive views & Network viewers) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[serious] color-contrast` on `ABCSMCTab` post-run dark-mode particle pill (`4.39:1`), heading order (`<h4>` under `<h2>`), and dark-mode Recharts SVG ticks (`rgb(102,102,102)` on `#0f172a`) | 1 axe violation + 9 dark SVG ticks | **0** | Upgraded dark pill to `dark:bg-indigo-950/70 dark:text-indigo-200`, promoted post-run card headings to `<h3>`, and switched `ABCSMCResultsChart` ticks/grid/tooltip to theme-aware `currentColor` + Tailwind dark tooltip surface. |
+| Dark-mode Recharts SVG ticks (`rgb(102,102,102)` on `#0f172a`) in `ProfileLikelihoodTab` post-run charts & low-contrast `text-red-500` error text | 10+ dark SVG ticks per profile | **0** | Switched `ProfileLikelihoodChart` axes/grid/tooltip to theme-aware `currentColor` + Tailwind dark tooltip and upgraded data-error contrast to `text-red-700 dark:text-red-400`. |
+| `[serious] color-contrast` (`3.07:1`) on `VerificationTab` Passed/Failed status badges & remove button | 1 axe violation (light mode) | **0** | Upgraded status text to `text-green-700 dark:text-green-400` / `text-red-700 dark:text-red-400` and added `type="button"` on remove action (`components/tabs/VerificationTab.tsx`). |
+| Unreadable dark-mode Contact Map molecule labels (`#ffffff` on `#D2D2D2`, `1.53:1` contrast) & stale theme on live toggle | `rgb(255,255,255)` on `rgb(210,210,210)` | **`rgb(255,255,255)` on `rgb(51,65,85)` (`10.3:1`)** | Darkened dark-mode molecule fill to `#334155` (`dark:bg-slate-700` legend swatch) and added `MutationObserver` on `documentElement` class so live light/dark toggles restyle Cytoscape in place (`components/ContactMapViewer.tsx`). |
+| Cytoscape deprecation & invalid-endpoint console warnings in `InfluenceGraphViewer` (`width/height: 'label'` + `(0,0)` preset initial frame) | 4 warnings across light & dark | **0 warnings** | Replaced `'label'` sizing with numeric label-length functions (`getInfluenceGraphNodeStyles`), added `edge:loop` arc style, and initialized Cytoscape directly with non-animated `circle` layout (`components/InfluenceGraphViewer.tsx`). |
+| Post-fix live deep Playwright + axe + dark-SVG + console audit | 3 view findings + 4 console warnings | **0 findings / 0 console warnings / 0 overflow** | Verified live across post-run `ABCSMCTab`, `ProfileLikelihoodTab`, `VerificationTab`, `SteadyStateTab`, `ContactMapTab` (Rule Overlay + Dynamic), `InfluenceGraphViewer`, `BioModelsImportModal`, and `ExperimentalDataPanel`. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 14 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 121`, `types: 144 -> 138`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`131/131` files, `1178/1178` tests, including `tests/ui/ContactMapTabPerf.spec.tsx`, `tests/contact-map-styles.spec.ts`, `tests/ui/GraphViewerAccessibility.spec.tsx`, and `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
+- `npm run build:quick && npm run build:verify`: PASS (`110` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-27` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
