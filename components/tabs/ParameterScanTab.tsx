@@ -32,6 +32,16 @@ interface ParameterScanTabProps {
 
 type ScanMode = '1d' | '2d';
 
+// Number inputs expose both an incomplete exponent and a cleared field as
+// ''. Only a genuinely cleared field should use the suggested range.
+function boundInput(value: string | null, setValue: (next: string | null) => void) {
+  const update = ({ currentTarget }: React.SyntheticEvent<HTMLInputElement>) => {
+    setValue(currentTarget.validity.badInput ? null : currentTarget.value);
+  };
+  // React's change event can miss edits that leave the DOM value empty.
+  return { value: value ?? '', onInput: update, onChange: update };
+}
+
 interface ParameterScanValidationInput {
   scanType: ScanMode;
   selectedObservable: string;
@@ -191,11 +201,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   const [scanType, setScanType] = useState<ScanMode>('1d');
   const [parameter1, setParameter1] = useState('');
   const [parameter2, setParameter2] = useState('');
-  const [param1Start, setParam1Start] = useState('');
-  const [param1End, setParam1End] = useState('');
+  const [param1Start, setParam1Start] = useState<string | null>('');
+  const [param1End, setParam1End] = useState<string | null>('');
   const [param1Steps, setParam1Steps] = useState('5');
-  const [param2Start, setParam2Start] = useState('');
-  const [param2End, setParam2End] = useState('');
+  const [param2Start, setParam2Start] = useState<string | null>('');
+  const [param2End, setParam2End] = useState<string | null>('');
   const [param2Steps, setParam2Steps] = useState('5');
   const [method, setMethod] = useState<'ode' | 'ssa'>('ode');
   const [solver, setSolver] = useState<'auto' | 'cvode' | 'cvode_sparse' | 'rk4'>('auto');
@@ -423,10 +433,10 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   const defaultParam2Start = baseParam2 !== undefined ? roundForInput(defaultParam2Lower) : '';
   const defaultParam2End = baseParam2 !== undefined ? roundForInput(defaultParam2Upper) : '';
 
-  const effectiveParam1Start = param1Start !== '' ? param1Start : defaultParam1Start;
-  const effectiveParam1End = param1End !== '' ? param1End : defaultParam1End;
-  const effectiveParam2Start = param2Start !== '' ? param2Start : defaultParam2Start;
-  const effectiveParam2End = param2End !== '' ? param2End : defaultParam2End;
+  const effectiveParam1Start = param1Start === '' ? defaultParam1Start : param1Start ?? '';
+  const effectiveParam1End = param1End === '' ? defaultParam1End : param1End ?? '';
+  const effectiveParam2Start = param2Start === '' ? defaultParam2Start : param2Start ?? '';
+  const effectiveParam2End = param2End === '' ? defaultParam2End : param2End ?? '';
 
   // Both scan axes share one layout, so their dropdowns and hints cannot drift
   // apart. Each entry states which scan it performs: a parameter scan
@@ -469,41 +479,22 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   ];
 
 
-  const scanValidation = useMemo(
-    () =>
-      validateParameterScanConfig({
-        scanType,
-        selectedObservable,
-        observableNames,
-        parameter1: effectiveParameter1,
-        start1: effectiveParam1Start,
-        end1: effectiveParam1End,
-        steps1: param1Steps,
-        parameter2: effectiveParameter2,
-        start2: effectiveParam2Start,
-        end2: effectiveParam2End,
-        steps2: param2Steps,
-        isLogScale,
-        tEnd,
-        nSteps,
-      }),
-    [
-      scanType,
-      selectedObservable,
-      observableNames,
-      effectiveParameter1,
-      effectiveParam1Start,
-      effectiveParam1End,
-      param1Steps,
-      effectiveParameter2,
-      effectiveParam2Start,
-      effectiveParam2End,
-      param2Steps,
-      isLogScale,
-      tEnd,
-      nSteps,
-    ],
-  );
+  const scanValidation = validateParameterScanConfig({
+    scanType,
+    selectedObservable,
+    observableNames,
+    parameter1: effectiveParameter1,
+    start1: effectiveParam1Start,
+    end1: effectiveParam1End,
+    steps1: param1Steps,
+    parameter2: effectiveParameter2,
+    start2: effectiveParam2Start,
+    end2: effectiveParam2End,
+    steps2: param2Steps,
+    isLogScale,
+    tEnd,
+    nSteps,
+  });
 
   const canRunScan = () => scanValidation.isValid;
 
@@ -943,15 +934,14 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
                     Scanning this parameter will also update the initial amount of species: {initializes.join(', ')}.
                   </div>
                 ) : null}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div key={selected} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="space-y-1">
                     <label htmlFor={`ps-start${axis}`} className="block text-xs font-medium text-slate-600 dark:text-slate-400">Start value</label>
                     <Input
                       id={`ps-start${axis}`}
                       type="number"
-                      value={start}
+                      {...boundInput(start, onStart)}
                       aria-invalid={Boolean(axis === 1 ? scanValidation.fieldErrors.start1 : scanValidation.fieldErrors.start2)}
-                      onChange={(event) => onStart(event.target.value)}
                       placeholder={defaultStart || 'Enter start'}
                     />
                   </div>
@@ -960,9 +950,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
                     <Input
                       id={`ps-end${axis}`}
                       type="number"
-                      value={end}
+                      {...boundInput(end, onEnd)}
                       aria-invalid={Boolean(axis === 1 ? scanValidation.fieldErrors.end1 : scanValidation.fieldErrors.end2)}
-                      onChange={(event) => onEnd(event.target.value)}
                       placeholder={defaultEnd || 'Enter end'}
                     />
                   </div>
