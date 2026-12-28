@@ -4,7 +4,7 @@ import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
 import { Input } from '../ui/Input';
 import { ResultsExportControl } from '../ResultsExportDialog';
-import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
+import type { ResultsExportDescriptor } from '../../services/resultsExport';
 
 // Constraint operators
 export type ConstraintOperator = '<' | '<=' | '>' | '>=' | '==' | 'constant';
@@ -344,8 +344,10 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             message: result?.message ?? 'Not verified',
         };
     }), [constraints, verificationResults]);
-    const exportDescriptor = useMemo(() => {
-        if (!results || verificationResults.length === 0 || exportRows.length === 0 || hasValidationErrors) return null;
+    const canExport = Boolean(results && verificationResults.length > 0 && exportRows.length > 0 && !hasValidationErrors);
+    const getExportDescriptor = useCallback(async (): Promise<ResultsExportDescriptor | null> => {
+        if (!canExport) return null;
+        const { createStructuredAnalysisResultsExportDescriptor } = await import('../../services/resultsExport');
         const headers = ['constraint_id', 'observable', 'operator', 'value', 'tolerance', 'passed', 'failed_at', 'message'];
         return createStructuredAnalysisResultsExportDescriptor({
             analysisType: 'Model verification',
@@ -371,7 +373,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 headers,
             },
         });
-    }, [constraints, exportRows, hasValidationErrors, modelSource, results, verificationResults]);
+    }, [canExport, constraints, exportRows, modelSource, verificationResults]);
 
     return (
         <div className="flex flex-col h-full gap-4 p-4">
@@ -386,7 +388,13 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                    {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
+                    {canExport && (
+                        <ResultsExportControl
+                            getDescriptor={getExportDescriptor}
+                            analysisType="Model verification"
+                            className="px-3 py-1.5 text-xs"
+                        />
+                    )}
                     <Button onClick={addConstraint} disabled={observableNames.length === 0}>
                         + Add Constraint
                     </Button>
@@ -483,8 +491,8 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                         </td>
                                         <td className="p-2">
                                             {result ? (
-                                                <div className={`flex items-center gap-2 text-xs ${result.passed ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                                                    <span className={`w-2 h-2 rounded-full ${result.passed ? 'bg-green-500' : 'bg-red-500'}`} />
+                                                <div className={`flex items-center gap-2 text-xs font-medium ${result.passed ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'}`}>
+                                                    <span className={`w-2 h-2 rounded-full ${result.passed ? 'bg-green-600 dark:bg-green-400' : 'bg-red-600 dark:bg-red-400'}`} />
                                                     {result.passed ? 'Passed' : 'Failed'}
                                                 </div>
                                             ) : (
@@ -493,8 +501,9 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                         </td>
                                         <td className="p-2 text-center">
                                             <button
+                                                type="button"
                                                 onClick={() => removeConstraint(constraint.id)}
-                                                className="text-red-500 hover:text-red-700 text-sm"
+                                                className="text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 text-sm"
                                                 title="Remove constraint"
                                                 aria-label="Remove constraint"
                                             >
@@ -515,10 +524,10 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 <div className="p-4 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
                     <h4 className="font-semibold text-sm mb-2">Verification Summary</h4>
                     <div className="flex gap-4 mb-3">
-                        <span className="text-green-600 dark:text-green-400 text-sm">
+                        <span className="text-green-700 dark:text-green-400 text-sm font-medium">
                             ✓ {passedCount} passed
                         </span>
-                        <span className="text-red-600 dark:text-red-400 text-sm">
+                        <span className="text-red-700 dark:text-red-400 text-sm font-medium">
                             ✗ {failedCount} failed
                         </span>
                     </div>
@@ -526,7 +535,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                         <div className="space-y-1">
                             <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Failure Details:</p>
                             {verificationResults.filter(r => !r.passed).map(result => (
-                                <p key={result.constraintId} className="text-xs text-red-600 dark:text-red-400">
+                                <p key={result.constraintId} className="text-xs text-red-700 dark:text-red-400">
                                     • {result.message}
                                 </p>
                             ))}

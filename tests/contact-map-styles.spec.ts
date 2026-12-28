@@ -29,4 +29,17 @@ describe('contact map cytoscape styles', () => {
       }
     }
   });
+
+  it('uses a dark surface background for molecule nodes in dark mode so white labels stay readable', () => {
+    const darkStyles = getContactMapStyles(true);
+    const baseNode = darkStyles.find((s: any) => s.selector === 'node');
+    const molRule = darkStyles.find((s: any) => s.selector === 'node[type = "molecule"]');
+    expect(baseNode?.style?.color).toBe('#ffffff');
+    expect(molRule?.style?.['background-color']).toBe('#334155');
+    expect(molRule?.style?.['background-color']).not.toBe('#D2D2D2');
+
+    const lightStyles = getContactMapStyles(false);
+    const lightMolRule = lightStyles.find((s: any) => s.selector === 'node[type = "molecule"]');
+    expect(lightMolRule?.style?.['background-color']).toBe('#D2D2D2');
+  });
 });

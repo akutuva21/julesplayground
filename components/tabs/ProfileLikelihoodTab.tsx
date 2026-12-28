@@ -1,31 +1,22 @@
 import { secureRandom } from "../../src/utils/secureRandom";
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BNGLModel } from '../../types';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
-import { useTheme } from '../../hooks/useTheme';
 import type { ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { checkBounds, parameterRange, validateFit } from '../../services/analysis/fitDiagnostics';
 import { observationMatrix, parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
 import { formatValue } from '../../src/utils/formatValue';
-import {
-  LineChart,
-  Line,
-  ReferenceLine,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts';
 import { ResultsExportControl } from '../ResultsExportDialog';
-import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../../services/resultsExport';
+import type { ResultsExportDescriptor } from '../../services/resultsExport';
 import { toCsvTable } from '../../src/utils/download';
+
+const ProfileLikelihoodChart = lazy(() => import('../charts/ProfileLikelihoodChart'));
 
 interface ProfileLikelihoodTabProps {
   model: BNGLModel | null;
@@ -87,9 +78,6 @@ export function validateProfileLikelihoodConfig(raw: {
 }
 
 export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ model, bnglText }) => {
-  const [theme] = useTheme();
-  const isDark = theme === 'dark';
-
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [results, setResults] = useState<ProfileSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -353,8 +341,9 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     }
   };
 
-  const exportDescriptor = React.useMemo(() => {
+  const getExportDescriptor = useCallback(async (): Promise<ResultsExportDescriptor | null> => {
     if (!results) return null;
+    const { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } = await import('../../services/resultsExport');
     const rows = Object.entries(results.profiles).flatMap(([parameter, profile]) =>
       profile.grid.map((value, index) => ({
         parameter,
@@ -647,7 +636,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
             <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
               <span className="text-slate-500 dark:text-slate-400">Observables: {observableNames.join(', ')}</span>
               {dataError ? (
-                <span className="text-red-500 font-bold">{dataError}</span>
+                <span className="text-red-700 dark:text-red-400 font-bold">{dataError}</span>
               ) : parsedData.length === 0 ? (
                 <span className="text-slate-600 dark:text-slate-400">No data parsed</span>
               ) : (
@@ -711,7 +700,11 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 >
                   ↻ Start Over / Load New Data
                 </Button>
-                {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="h-8 px-3 text-xs self-center" />}
+                <ResultsExportControl
+                  getDescriptor={getExportDescriptor}
+                  analysisType="Profile likelihood"
+                  className="h-8 px-3 text-xs self-center"
+                />
               </div>
             </Card>
 
@@ -744,28 +737,21 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                     </div>
                   </div>
 
-                  <div className="h-[160px] w-full mt-1 bg-white dark:bg-slate-900 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart
-                        data={profile.grid.map((val, idx) => ({
-                          val,
-                          ssr: Number.isFinite(profile.ssr[idx]) ? Math.min(profile.ssr[idx], results.threshold * 5) : null,
-                        }))}
-                        margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#334155' : '#e2e8f0'} vertical={false} />
-                        <XAxis dataKey="val" type="number" domain={['dataMin', 'dataMax']} fontSize={10} tickFormatter={(v) => formatValue(v)} />
-                        <YAxis fontSize={10} tickFormatter={(v) => formatValue(v)} />
-                        <Tooltip
-                          labelFormatter={(v) => `${name} = ${formatValue(typeof v === 'number' ? v : Number(v ?? 0))}`}
-                          formatter={(v) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), 'SSR']}
-                        />
-                        <ReferenceLine y={results.threshold} stroke="#ef4444" strokeDasharray="4 4" />
-                        <ReferenceLine x={profile.estimate} stroke="#0d9488" strokeDasharray="2 2" />
-                        <Line type="monotone" dataKey="ssr" stroke="#21808D" strokeWidth={2} dot={{ r: 2 }} connectNulls={false} />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <Suspense
+                    fallback={
+                      <div className="h-[160px] w-full mt-1 bg-white dark:bg-slate-900 rounded-lg p-2 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-xs text-slate-600 dark:text-slate-300">
+                        Loading profile chart…
+                      </div>
+                    }
+                  >
+                    <ProfileLikelihoodChart
+                      name={name}
+                      grid={profile.grid}
+                      ssr={profile.ssr}
+                      threshold={results.threshold}
+                      estimate={profile.estimate}
+                    />
+                  </Suspense>
                 </Card>
               );
             })}

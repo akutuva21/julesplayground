@@ -61,7 +61,7 @@ vi.mock('../../services/visualization/cytoscapeLayouts', () => ({
 
 import { ContactMapViewer } from '../../components/ContactMapViewer';
 import { ARGraphViewer } from '../../components/ARGraphViewer';
-import { InfluenceGraphViewer } from '../../components/InfluenceGraphViewer';
+import { InfluenceGraphViewer, getInfluenceGraphNodeStyles } from '../../components/InfluenceGraphViewer';
 
 describe('Graph viewer layout switcher accessibility', () => {
   it('exposes role="group" and aria-pressed state on ContactMapViewer layout controls', () => {
@@ -120,5 +120,19 @@ describe('Graph viewer layout switcher accessibility', () => {
     const pressed = buttons.filter((b) => b.getAttribute('aria-pressed') === 'true');
     expect(pressed).toHaveLength(1);
     expect(buttons.every((b) => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-pressed') === 'false')).toBe(true);
+  });
+
+  it('avoids deprecated Cytoscape "label" width/height in InfluenceGraphViewer node styles', () => {
+    for (const isDark of [false, true]) {
+      const nodeRule = getInfluenceGraphNodeStyles(isDark);
+      const style = nodeRule.style as Record<string, unknown>;
+      expect(style.width).not.toBe('label');
+      expect(style.height).not.toBe('label');
+      expect(typeof style.width).toBe('function');
+      expect(typeof style.height).toBe('function');
+      const fakeEle = { data: () => 'Bind_A_B' };
+      expect((style.width as (e: typeof fakeEle) => number)(fakeEle)).toBeGreaterThanOrEqual(56);
+      expect((style.height as (e: typeof fakeEle) => number)(fakeEle)).toBeGreaterThanOrEqual(32);
+    }
   });
 });

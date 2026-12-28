@@ -88,6 +88,35 @@ const LAYOUT_CONFIGS: Record<LayoutType, any> = {
   },
 };
 
+export function getInfluenceGraphNodeStyles(isDark: boolean): cytoscape.StylesheetStyle {
+  return {
+    selector: 'node',
+    style: {
+      label: 'data(label)',
+      'text-wrap': 'wrap',
+      'text-max-width': '100px',
+      'text-halign': 'center',
+      'text-valign': 'center',
+      'font-size': '11px',
+      'background-color': isDark ? '#334155' : '#f1f5f9',
+      'border-color': isDark ? '#64748b' : '#94a3b8',
+      'border-width': 2,
+      color: isDark ? '#e2e8f0' : '#1e293b',
+      width: ((ele: { data: (key: string) => unknown }) => {
+        const text = String(ele.data('label') ?? '');
+        return Math.min(124, Math.max(text.length * 7.2 + 24, 56));
+      }) as unknown as number,
+      height: ((ele: { data: (key: string) => unknown }) => {
+        const text = String(ele.data('label') ?? '');
+        const approxLines = Math.max(1, Math.ceil(text.length / 14));
+        return Math.max(32, approxLines * 15 + 16);
+      }) as unknown as number,
+      padding: '12px',
+      shape: 'round-rectangle',
+    },
+  };
+}
+
 export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ graphData }) => {
   const [theme] = useTheme();
   const [isLayoutRunning, setIsLayoutRunning] = useState(false);
@@ -127,25 +156,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
       container: containerRef.current,
       elements,
       style: [
-        {
-          selector: 'node',
-          style: {
-            label: 'data(label)',
-            'text-wrap': 'wrap',
-            'text-max-width': '100px',
-            'text-halign': 'center',
-            'text-valign': 'center',
-            'font-size': '11px',
-            'background-color': theme === 'dark' ? '#334155' : '#f1f5f9',
-            'border-color': theme === 'dark' ? '#64748b' : '#94a3b8',
-            'border-width': 2,
-            color: theme === 'dark' ? '#e2e8f0' : '#1e293b',
-            width: 'label',
-            height: 'label',
-            padding: '12px',
-            shape: 'round-rectangle',
-          },
-        },
+        getInfluenceGraphNodeStyles(theme === 'dark'),
         // Activation edge: green, filled arrow
         {
           selector: 'edge[edgeType = "activation-definite"]',
@@ -206,6 +217,17 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
             'arrow-scale': 1.2,
           },
         },
+        // Self-loop influence edges
+        {
+          selector: 'edge:loop',
+          style: {
+            'curve-style': 'unbundled-bezier',
+            'loop-direction': '-45deg',
+            'loop-sweep': '-90deg',
+            'control-point-distances': '40',
+            'control-point-weights': '0.5',
+          },
+        },
         // Selected node
         {
           selector: 'node.selected',
@@ -223,7 +245,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
           },
         },
       ],
-      layout: { name: 'preset' },
+      layout: { ...LAYOUT_CONFIGS.circle, animate: false },
     });
 
     cyRef.current = cy;
@@ -254,14 +276,9 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
       event.target.style('label', '');
     });
 
-    // Run initial layout
-    setIsLayoutRunning(true);
-    const layout = cy.layout(LAYOUT_CONFIGS.circle);
-    layout.on('layoutstop', () => {
+    cy.ready(() => {
       cy.fit(undefined, 30);
-      setIsLayoutRunning(false);
     });
-    layout.run();
 
     // ResizeObserver
     let lastW = 0, lastH = 0;
