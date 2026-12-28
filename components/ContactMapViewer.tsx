@@ -175,7 +175,7 @@ export function getContactMapStyles(isDark: boolean): any[] {
     {
       selector: 'node[type = "molecule"]',
       style: {
-        'background-color': '#D2D2D2',
+        'background-color': isDark ? '#334155' : '#D2D2D2',
         'border-color': isDark ? '#94a3b8' : '#000000',
         'border-width': 1,
         'font-weight': 700,
@@ -491,7 +491,20 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
   const cyRef = useRef<cytoscape.Core | null>(null);
   const layoutSequenceRef = useRef(0);
   const onSelectRuleRef = useRef(onSelectRule);
-  const isDark = document.documentElement.classList.contains('dark');
+  const [isDark, setIsDark] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
+  );
+  const isDarkRef = useRef(isDark);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setIsDark(root.classList.contains('dark'));
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     onSelectRuleRef.current = onSelectRule;
@@ -529,7 +542,7 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
       container: containerRef.current,
       elements,
       style: [
-        ...getContactMapStyles(isDark),
+        ...getContactMapStyles(isDarkRef.current),
         ...ruleOverlayStyles,
         ...dynamicOverlayStyles,
       ],
@@ -616,6 +629,19 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
       cyRef.current = null;
     };
   }, [contactMap]);
+
+  useEffect(() => {
+    if (isDarkRef.current === isDark) return;
+    isDarkRef.current = isDark;
+    if (!cyRef.current) return;
+    cyRef.current.style([
+      ...getContactMapStyles(isDark),
+      ...ruleOverlayStyles,
+      ...dynamicOverlayStyles,
+    ]).update();
+    applyCytoscapeRuleOverlay(cyRef.current, ruleOverlay || null);
+    applyCytoscapeDynamicOverlay(cyRef.current, dynamicSnapshot || null);
+  }, [isDark, ruleOverlay, dynamicSnapshot]);
 
   useEffect(() => {
     if (!cyRef.current) return;
@@ -795,7 +821,7 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
       <div className="flex items-center gap-4 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700">
         <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</span>
         <div className="flex items-center gap-4 text-xs flex-wrap">
-          <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-[#D2D2D2] border border-black dark:border-slate-400" /><span className="text-slate-700 dark:text-slate-300">Molecule</span></div>
+          <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-[#D2D2D2] dark:bg-slate-700 border border-black dark:border-slate-400" /><span className="text-slate-700 dark:text-slate-300">Molecule</span></div>
           <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-white dark:bg-slate-800 border border-black dark:border-slate-400" /><span className="text-slate-700 dark:text-slate-300">Component</span></div>
           <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-[#FFCC00] border border-black dark:border-slate-400" /><span className="text-slate-700 dark:text-slate-300">State</span></div>
           <div className="flex items-center gap-2"><div className="w-6 h-0 border-t border-black dark:border-slate-300" /><span className="text-slate-700 dark:text-slate-300">Bond</span></div>
