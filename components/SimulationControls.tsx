@@ -13,6 +13,9 @@ import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
 
 const SimulationMethodOptions = lazy(() => import('./SimulationMethodOptions'));
 
+// BNG3 rejects larger n_steps values after converting the host input to an integer.
+const MAX_OUTPUT_STEPS = 10_000_000;
+
 interface SimulationControlsProps {
   onRun: (options: SimulationOptions) => void;
   isSimulating: boolean;
@@ -61,7 +64,9 @@ export function validateSimulationControlOptions(
   const nStepsError =
     trimmedSteps === '' || !Number.isFinite(parsedNSteps) || !Number.isInteger(parsedNSteps) || parsedNSteps < 1
       ? 'Enter a whole number of steps (at least 1).'
-      : null;
+      : parsedNSteps > MAX_OUTPUT_STEPS
+        ? 'Enter 10,000,000 steps or fewer. Use fewer steps to save memory.'
+        : null;
 
   return {
     tEndError,
@@ -518,6 +523,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 <label htmlFor="sim-steps" className="text-xs text-slate-600 dark:text-slate-400 mb-1 block">Steps</label>
                 <input
                   id="sim-steps"
+                  max={MAX_OUTPUT_STEPS}
                   type="number"
                   min="1"
                   step="1"

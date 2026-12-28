@@ -193,10 +193,12 @@ const splitProductsAndRates = (segment: string, parameters: Record<string, numbe
     const isKeyword = /^(exclude_reactants|include_reactants|DeleteMolecules|MoveMolecules)/.test(cleaned);
     const isMolecule = looksLikeMolecule(cleaned);
     
-    // Check for comma-separated rate pair like "kp2,km2" (bidirectional rule rates)
-    const isCommaSeparatedRates = /^[A-Za-z_][A-Za-z0-9_]*,[A-Za-z_][A-Za-z0-9_]*$/.test(cleaned) ||
-      /^[0-9.eE+-]+,[0-9.eE+-]+$/.test(cleaned);  // Also handle numeric pairs
-    
+    // Each side of a reversible rate pair may independently be a name or a number.
+    const pair = cleaned.split(',');
+    const isCommaSeparatedRates = pair.length === 2 && pair.every(part =>
+      /^[A-Za-z_][A-Za-z0-9_]*$/.test(part) || (part !== '' && Number.isFinite(Number(part)))
+    );
+
     // Math expressions contain operators outside of parentheses (*, /, -, and + in math context)
     const hasMathOutsideParens = (() => {
       let d = 0;

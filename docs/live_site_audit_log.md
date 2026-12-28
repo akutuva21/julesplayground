@@ -371,3 +371,36 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 - **[MEDIUM / RuleHub Data]** `Mitra 2019` gallery fixture continues to fail parse with `Unknown parameter dependency 'kp1__FREE' referenced by 'kp1'` (RuleHub upstream model fixture, out of scope for BNG Playground repo edits).
 - **[HIGH / Tracked]** `Ordyan 2020` (`CaMKII_holo`) NFsim `n_steps=>100000` memory-pressure crash remains tracked from 2026-12-21.
 - **[LOW / Upstream BNG3 WASM]** `0` uncaught `pageerror`s occurred across all live-site and local preview verification runs.
+
+---
+
+## 2026-12-28
+
+[Live Playground](https://ruleworld.github.io/bngplayground/) showed BNG3 `b7f15db6`. Headless Chromium ran at 1280×800 with Explorer closed and open. Reviewed 19 open PRs and used #1233 (`943ff19d`) for the before/after preview. No pending local ledger.
+
+### Model draw and output checks
+
+Seed `2026-12-28-df3039d43a7f459d` combines the date with eight random bytes. Each category used the first 32 bits of SHA-256 of seed plus category modulo the matching live card count. Used category tabs and keyword filters.
+
+- **Tutorials — Creamer 2012. HIGH, unresolved.** Load and Run. Network generation failed on live and preview with `std::bad_alloc` at iteration 7 (20,307 species and 48,871 reactions). No chart appeared. The error disappeared before the six-second check, leaving “Run a simulation” as the only direction. The model still exceeds available browser memory.
+- **Feature Demos & NFsim — NFsim Coarse Graining.** Full ZIP contained 201 GDAT rows from 0 to 400 for Size_1, Size_2 and Size_Large.
+- **Example Models — Insulin Glucose Homeostasis.** ODE full ZIP contained 301 observable and species rows from 0 to 800. **MEDIUM on live.** Run, open Flux Analysis and follow its instruction to rerun. Both attempts showed “Reaction count differs from the flux result.” The rebuilt preview displayed the flux table including the forward and reverse binding rates.
+- **AB controls. HIGH on live, already corrected on the base.** Open Trajectory Explorer, choose SSA, 5 runs, end 4, 20 steps, seed 11. Export Full result. Both live attempts produced a manifest with `tEnd=4`, `nSteps=20` but all five GDATs had 201 rows through 10. The base produced 21 rows through 4. A beginner could trust the settings and analyze the wrong interval. JSZip also verified the five-row embedding, filtered AB CSV (time,C), full AB GDAT (time,A,B,C), and a two-stage AB variant with first/second GDAT and species files (21 rows through 10 and 11 through 15). Row counts exclude headers.
+
+### Four findings reproduced on the base and corrected
+
+1. **HIGH — a valid reversible rule crashed three panels.** Load Insulin Glucose Homeostasis. Open Network → Contact Map, Rules or Analysis → Rule Cartoons before or after Run. Try again repeated “Invalid molecule name: \"0\"”. The UI parser included `k_ins_bind,0.01` in the product and returned an empty rate, even though the simulation succeeded. Parse each half of the rate pair independently. Preview showed 10 rules, the contact map and cartoons without the error screen.
+2. **HIGH — unsupported output counts passed validation.** In AB → Options → Steps, enter `10000001` or `1e25`, dismiss and Run. Live reported completion and retained the oversized input. The base sent it to BNG3, which rejected the first and reported 4294967295 for the second. The input now enforces the engine's 10,000,000 limit and Run reopens Options with guidance. Changing to 20 worked.
+3. **MEDIUM — Reset View left data hidden.** In AB → Time Courses → Search, type C and click Reset View. Only C remained in the legend and the search field still held C. Reset now clears search and restores all plot series. Reopening Search showed an empty field.
+4. **MEDIUM — Share → Copy silently failed.** With clipboard writes denied, the dialog remained unchanged and only the console reported NotAllowedError. The dialog now selects the full link and explains how to copy manually. Chromium verified selection on denial and the exact copied URL on success.
+
+### Controls exercised
+
+- Code, Designer Mode, Explorer, inline rename, Share and Copy, Syntax Guide, About, Contact Us, theme, Hide, Expand and Split. Models, Load, local file input, Format, Parse, Run, Options, Reset, fast Parameter Slider drags, and BNGL, SBML, SED-ML, OMEX, NET and ODE downloads. Blank and negative end/step inputs showed guidance. A broken `-??>` arrow produced a line 23 syntax error. Clearing the editor and parsing offered Models. Switched models with Temporal Info Theory and Flux Analysis open.
+- Time Courses before and after Run, drag zoom, both log/linear toggles, legend hide and double-click isolate, All, Search, Reset View, both stage tabs, Current view and Full result ZIP. Network before and after Run, Contact Map, rule overlay, canvas clicks, Grid, Circle, Fit, Redo, PNG, yED, Regulatory, Rules selector, Influence, Analysis and Try again. No confirmed node selection from canvas clicks.
+- Visited all 18 Analysis entries before and after the Insulin run. Parameter Scan (1D/2D and Log scale), Local Sensitivity (Clear and Select all), Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State (Run), Bifurcation Analysis, Temporal Info Theory (SSA firing log and Analyze), Trajectory Explorer (Stop during 100 runs, rerun five and export), Flux Analysis, Rule Cartoons (Compact Rules), What-If Compare, Verification, Model Explorer, Jupyter Export (downloaded notebook), Version History and PK/PD Framework. Panel visits alone do not validate the underlying analyses.
+- Explorer → New Browser Project (OPFS), include current model, create mess.bngl, rename to renamed.bngl, change end/steps to 17/34, Run, export project ZIP, Close Project, reopen audit28 from Recent and rerun. ZIP contained AB.bngl and renamed.bngl. Both settings persisted and the chart ended at 17. No blocking overlap observed. No uncaught page errors.
+
+### Verification
+
+Nine focused Vitest checks (six failed before changes), type-check, changed-file ESLint (zero errors), dead-code and suppression budgets, fast (1,193), full safe (946), quick build, dist verification, Chromium BNG3 smoke and before/after Playwright preview checks passed. The smoke test needed exclusive use of Vite preview. Separate workspace-wide lint reported 164 errors in 42 unchanged files.
