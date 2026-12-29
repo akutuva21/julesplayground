@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { BNGLModel } from '../../types';
 import type { ResultsExportDescriptor } from '../../services/resultsExport';
 import { ProfileLikelihoodTab } from '../../components/tabs/ProfileLikelihoodTab';
@@ -79,4 +79,50 @@ it('names ignored ABC columns and exports only the measurements submitted to BNG
   click(/Start Inference/);
   await checkMeasurements();
   expect(screen.getByText(/excluded.*Typo/i)).toBeTruthy();
+});
+
+for (const Tab of [ABCSMCTab, ProfileLikelihoodTab]) {
+  it(`${Tab.name} locks all measurement edits during an analysis`, () => {
+    analyze.mockReturnValue(new Promise(() => {}));
+    render(<Tab model={model} bnglText="binding" />);
+    click(Tab === ABCSMCTab ? /Start Inference/ : /Start Analysis/);
+    expect(analyze).toHaveBeenCalledOnce();
+    for (const name of ['Clear', 'Auto-Generate']) {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true);
+    }
+    click(/Cancel/);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Clear' }).disabled).toBe(false);
+  });
+
+  it(`${Tab.name} prevents cancelled or replaced generation from overwriting measurements`, async () => {
+    let finish!: () => void;
+    const pending = new Promise(resolve => {
+      finish = () => resolve({ data: [{ time: 0, A: 5 }, { time: 1, A: 4 }] });
+    });
+    simulate.mockReturnValue(pending);
+    const { rerender } = render(<Tab model={model} bnglText="binding" />);
+    click(/Auto-Generate/);
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Clear' }).disabled).toBe(true);
+    click(/Cancel/);
+    expect(simulate.mock.calls[0][2].signal.aborted).toBe(true);
+    click(/Auto-Generate/);
+    rerender(<Tab model={{ ...model, name: 'Next' }} bnglText="next" />);
+    expect(simulate.mock.calls[1][2].signal.aborted).toBe(true);
+    edit(csv);
+    await act(async () => finish());
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe(csv);
+  });
+}
+
+it('accepts a completed generation and retains the draft on simulation failure', async () => {
+  simulate.mockResolvedValueOnce({ data: [{ time: 0, A: 0 }, { time: 1, A: 0 }] })
+    .mockRejectedValueOnce(new Error('Solver unavailable'));
+  render(<ABCSMCTab model={model} bnglText="binding" />);
+  await act(async () => { click(/Auto-Generate/); });
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+  expect(input.value).toBe('time, A\n0, 0\n1, 0\n');
+  click(/Auto-Generate/);
+  expect(await screen.findByText(/Failed to generate synthetic data: Solver unavailable/)).toBeTruthy();
+  expect(input.value).toBe('time, A\n0, 0\n1, 0\n');
 });

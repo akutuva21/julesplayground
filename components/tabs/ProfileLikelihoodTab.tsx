@@ -1,4 +1,3 @@
-import { secureRandom } from "../../src/utils/secureRandom";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BNGLModel } from '../../types';
 import { Card } from '../ui/Card';
@@ -8,6 +7,7 @@ import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { useTheme } from '../../hooks/useTheme';
 import { profileLikelihood, type ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
+import { useSyntheticMeasurements } from '../../src/hooks/useSyntheticMeasurements';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { checkBounds, parameterRange, validateFit } from '../../services/analysis/fitDiagnostics';
@@ -90,7 +90,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [theme] = useTheme();
   const isDark = theme === 'dark';
 
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisRunning, setIsAnalyzing] = useState(false);
   const [results, setResults] = useState<ProfileSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,6 +99,8 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [rangeFactorInput, setRangeFactorInput] = useState('10');
   const [reoptimize, setReoptimize] = useState(true);
   const [dataInput, setDataInput] = useState(DEFAULT_DATA);
+  const { generating, generate, cancelGeneration } = useSyntheticMeasurements(model, setDataInput, setError);
+  const isAnalyzing = analysisRunning || generating;
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [completedExperimentalData, setCompletedExperimentalData] = useState<ExperimentalDataPoint[]>([]);
@@ -146,6 +148,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     sharedObsNames.length > 0;
 
   const disabledReason = useMemo(() => {
+    if (generating) return 'Generating synthetic measurements';
     if (isAnalyzing) return 'Profile likelihood analysis is currently running';
     if (configValidation.nGridError) return configValidation.nGridError;
     if (configValidation.rangeFactorError) return configValidation.rangeFactorError;
@@ -160,6 +163,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     configValidation.nGridError,
     configValidation.rangeFactorError,
     dataError,
+    generating,
     isAnalyzing,
     parsedData.length,
     selectedParams.length,
@@ -195,6 +199,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
 
   const handleCancel = () => {
+    cancelGeneration();
     runGenerationRef.current += 1;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
@@ -475,7 +480,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               {isAnalyzing ? (
                 <div className="flex items-center gap-2">
                   <LoadingSpinner className="w-4 h-4" />
-                  <span>Fitting and profiling…</span>
+                  <span>{generating ? 'Generating data…' : 'Fitting and profiling…'}</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -554,59 +559,12 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 <Button
                   variant="subtle"
                   className="h-6 px-2 text-[10px]"
-                  onClick={async () => {
-                    if (!model) return;
-                    setIsAnalyzing(true);
-                    setError(null);
-                    try {
-                      // Run a quick deterministic simulation to generate synthetic data
-                      const res = await bnglService.simulate(model, {
-                        method: 'ode',
-                        t_end: (model.simulationOptions ?? {}).t_end || 10,
-                        n_steps: (model.simulationOptions ?? {}).n_steps || 100,
-                      });
-
-                      const obsNames = model.observables.map(o => o.name);
-                      let csv = `time, ${obsNames.join(', ')}\n`;
-
-                      // We want 10 points
-                      const totalPoints = res.data.length;
-                      const step = Math.max(1, Math.floor((totalPoints - 1) / 9));
-
-                      const selectedIndices = [];
-                      for (let i = 0; i < totalPoints; i += step) selectedIndices.push(i);
-                      // Ensure the last point is always included if we didn't perfectly hit it
-                      if (selectedIndices[selectedIndices.length - 1] !== totalPoints - 1) {
-                         if (selectedIndices.length >= 10) selectedIndices[selectedIndices.length - 1] = totalPoints - 1;
-                         else selectedIndices.push(totalPoints - 1);
-                      }
-
-                      for (const idx of selectedIndices) {
-                        const row = res.data[idx];
-                        const rowVals = [String(row.time)];
-                        for (const name of obsNames) {
-                           const exact = row[name];
-                           if (!Number.isFinite(exact)) throw new Error(`Missing simulated value for ${name}.`);
-                           // +/- 2.5% random noise
-                           const noisy = exact * (1 + (secureRandom() - 0.5) * 0.05);
-                           rowVals.push(String(noisy));
-                        }
-                        csv += rowVals.join(', ') + '\n';
-                      }
-
-                      setDataInput(csv);
-                    } catch (e: any) {
-                      console.error("Auto-generate failed", e);
-                      setError("Failed to generate synthetic data: " + e.message);
-                    } finally {
-                      setIsAnalyzing(false);
-                    }
-                  }}
+                  onClick={generate}
                   disabled={isAnalyzing}
                 >
                   Auto-Generate
                 </Button>
-                <Button variant="subtle" className="h-6 px-2 text-[10px]" onClick={() => setDataInput('')}>Clear</Button>
+                <Button variant="subtle" className="h-6 px-2 text-[10px]" disabled={isAnalyzing} onClick={() => setDataInput('')}>Clear</Button>
               </div>
             </div>
             <textarea
