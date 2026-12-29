@@ -34,7 +34,12 @@ interface PosteriorResult {
   posteriorSummary: Record<string, { mean: number; priorMin: number; priorMax: number }>;
   numParticles: number;
   totalSimulations: number;
-  settings: Record<string, unknown>;
+  settings: {
+    particles: number;
+    maxPopulations: number;
+    activePriors: Array<{ name: string; distribution: 'uniform'; min: number; max: number }>;
+    observableNames: string[];
+  };
 }
 const DEFAULT_DATA = `time, A, B
 0, 100, 0
@@ -333,6 +338,27 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
       }),
     );
   }, [result]);
+
+  const measurementsChanged = useMemo(() => {
+    if (!result) return false;
+    const names = result.settings.observableNames;
+    return names.length !== sharedObsNames.length ||
+      names.some((name, i) => name !== sharedObsNames[i]) ||
+      completedExperimentalData.length !== measurements.length ||
+      completedExperimentalData.some(({ time, values }, i) =>
+        time !== measurements[i].time || names.some(name => values[name] !== measurements[i].values[name]),
+      );
+  }, [result, sharedObsNames, completedExperimentalData, measurements]);
+
+  const settingsChanged = result && (
+    measurementsChanged || !configValidation.isValid ||
+    result.settings.particles !== nParticles ||
+    result.settings.maxPopulations !== nPopulations ||
+    result.settings.activePriors.length !== activePriors.length ||
+    result.settings.activePriors.some(({ name, min, max }, i) =>
+      name !== activePriors[i].name || min !== activePriors[i].min || max !== activePriors[i].max,
+    )
+  );
 
   const exportDescriptor = useMemo(() => {
     if (!result) return null;
@@ -639,6 +665,12 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
 
         {result ? (
           <div className="space-y-6 pb-6">
+            {settingsChanged && (
+              <p role="status" className="text-sm text-amber-800 dark:text-amber-300">
+                The posterior and export show the previous run ({result.settings.particles} particles requested,
+                up to {result.settings.maxPopulations} populations). Run again to apply the current measurements and priors.
+              </p>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                  <Card className="p-6 shadow-lg border-t-4 border-t-indigo-500">
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-6">

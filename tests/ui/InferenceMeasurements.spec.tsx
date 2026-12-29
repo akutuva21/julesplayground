@@ -126,3 +126,49 @@ it('accepts a completed generation and retains the draft on simulation failure',
   expect(await screen.findByText(/Failed to generate synthetic data: Solver unavailable/)).toBeTruthy();
   expect(input.value).toBe('time, A\n0, 0\n1, 0\n');
 });
+
+it('keeps the ABC export tied to the previous run across edits to data, priors and counts', async () => {
+  analyze.mockResolvedValue({ result: { numParticles: 10, totalEvaluations: 20, posteriorMean: [1] } });
+  render(<ABCSMCTab model={model} bnglText="binding" />);
+  edit(csv);
+  click(/Start Inference/);
+  await checkMeasurements();
+  const notice = () => screen.queryByText(/previous run/i);
+  expect(notice()).toBeNull();
+  edit(csv.replace('75', '76'));
+  expect(notice()?.textContent).toMatch(/export/i);
+  await checkMeasurements();
+  edit(csv);
+  expect(notice()).toBeNull();
+  const prior = screen.getByRole('checkbox', { name: 'ka' });
+  fireEvent.click(prior);
+  expect(notice()).toBeTruthy();
+  fireEvent.click(prior);
+  expect(notice()).toBeNull();
+  fireEvent.change(document.getElementById('abc-smc-particles')!, { target: { value: '300' } });
+  expect(notice()).toBeTruthy();
+  expect(descriptor.settings?.analysis).toMatchObject({ particles: 200 });
+  click(/Start Inference/);
+  await checkMeasurements();
+  expect(notice()).toBeNull();
+  expect(descriptor.settings?.analysis).toMatchObject({ particles: 300 });
+});
+
+it('distinguishes previous profiles after grid, parameter and nuisance changes', async () => {
+  render(<ProfileLikelihoodTab model={model} bnglText="binding" />);
+  edit(csv);
+  click(/Start Analysis/);
+  await checkMeasurements();
+  const notice = () => screen.queryByText(/previous run/i);
+  expect(notice()).toBeNull();
+  for (const name of [/Re-optimize/, /ka/]) {
+    const box = screen.getByRole('checkbox', { name });
+    fireEvent.click(box);
+    expect(notice()?.textContent).toMatch(/export/i);
+    fireEvent.click(box);
+    expect(notice()).toBeNull();
+  }
+  fireEvent.change(document.getElementById('pl-grid-resolution')!, { target: { value: '' } });
+  expect(notice()).toBeTruthy();
+  expect(descriptor.settings?.analysis).toMatchObject({ gridPoints: 15 });
+});

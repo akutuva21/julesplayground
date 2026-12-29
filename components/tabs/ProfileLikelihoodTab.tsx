@@ -41,7 +41,15 @@ type ProfileSummary = Pick<ProfileLikelihoodResult, 'threshold' | 'baselineSSR'>
     ssr: number[];
     status: 'bounded' | 'grid limited' | 'flat on grid';
   }>;
-  settings: Record<string, unknown>;
+  settings: {
+    bounds: Array<{ name: string; min: number; max: number }>;
+    observableNames: string[];
+    gridPoints: number;
+    rangeFactor: number;
+    reoptimize: boolean;
+    confidenceLevel: number;
+    noiseVariance: number;
+  };
 };
 
 const DEFAULT_DATA = `time, A, B
@@ -332,6 +340,15 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     }
   };
 
+  const settingsChanged = results && (
+    !configValidation.isValid ||
+    results.settings.gridPoints !== nGrid ||
+    results.settings.rangeFactor !== rangeFactor ||
+    results.settings.reoptimize !== reoptimize ||
+    results.settings.bounds.length !== selectedParams.length ||
+    results.settings.bounds.some(({ name }, i) => name !== selectedParams[i])
+  );
+
   const exportDescriptor = React.useMemo(() => {
     if (!results) return null;
     const rows = Object.entries(results.profiles).flatMap(([parameter, profile]) =>
@@ -618,6 +635,13 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         {/* Results Summary & Dynamic Profile Charts */}
         {results && (
           <div className="flex flex-col gap-3 pb-1">
+            {settingsChanged && (
+              <p role="status" className="text-sm text-amber-800 dark:text-amber-300">
+                The profiles and export show the previous run ({results.settings.gridPoints} grid points,
+                range factor {results.settings.rangeFactor}, nuisance parameters {results.settings.reoptimize ? 're-optimized' : 'fixed'}).
+                Run again to apply the current settings.
+              </p>
+            )}
             {/* Horizontal Summary Strip */}
             <Card className="p-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                <div className="flex items-center gap-4">
