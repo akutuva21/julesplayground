@@ -1,14 +1,50 @@
 import React, { useEffect, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
-import { escapeXml } from '../services/historical';
+import { escapeXml } from '../services/bngl/xmlUtils';
 import type { ContactMap } from '../types/visualization';
 import type { RuleOverlay } from '../services/visualization/ruleOverlay';
-import { applyCytoscapeRuleOverlay, ruleOverlayStyles } from '../services/visualization/applyCytoscapeRuleOverlay';
 import type { ContactMapSnapshot } from '../services/visualization/dynamicContactMap';
-import { applyCytoscapeDynamicOverlay, dynamicOverlayStyles } from '../services/visualization/applyCytoscapeDynamicOverlay';
 import { ensureCytoscapeLayout } from '../services/visualization/cytoscapeLayouts';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
+
+type RuleOverlayModule = typeof import('../services/visualization/applyCytoscapeRuleOverlay');
+type DynamicOverlayModule = typeof import('../services/visualization/applyCytoscapeDynamicOverlay');
+
+let cachedRuleOverlayModule: RuleOverlayModule | null = null;
+let ruleOverlayModulePromise: Promise<RuleOverlayModule> | null = null;
+let cachedDynamicOverlayModule: DynamicOverlayModule | null = null;
+let dynamicOverlayModulePromise: Promise<DynamicOverlayModule> | null = null;
+
+function loadRuleOverlayModule(): Promise<RuleOverlayModule> {
+  if (cachedRuleOverlayModule) return Promise.resolve(cachedRuleOverlayModule);
+  if (!ruleOverlayModulePromise) {
+    ruleOverlayModulePromise = import('../services/visualization/applyCytoscapeRuleOverlay').then((mod) => {
+      cachedRuleOverlayModule = mod;
+      return mod;
+    });
+  }
+  return ruleOverlayModulePromise;
+}
+
+function loadDynamicOverlayModule(): Promise<DynamicOverlayModule> {
+  if (cachedDynamicOverlayModule) return Promise.resolve(cachedDynamicOverlayModule);
+  if (!dynamicOverlayModulePromise) {
+    dynamicOverlayModulePromise = import('../services/visualization/applyCytoscapeDynamicOverlay').then((mod) => {
+      cachedDynamicOverlayModule = mod;
+      return mod;
+    });
+  }
+  return dynamicOverlayModulePromise;
+}
+
+function buildActiveContactMapStyles(isDark: boolean): ReturnType<typeof getContactMapStyles> {
+  return [
+    ...getContactMapStyles(isDark),
+    ...(cachedRuleOverlayModule?.ruleOverlayStyles ?? []),
+    ...(cachedDynamicOverlayModule?.dynamicOverlayStyles ?? []),
+  ];
+}
 
 interface ContactMapViewerProps {
   contactMap: ContactMap;
@@ -491,6 +527,10 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
   const cyRef = useRef<cytoscape.Core | null>(null);
   const layoutSequenceRef = useRef(0);
   const onSelectRuleRef = useRef(onSelectRule);
+  const hasAppliedRuleOverlayRef = useRef(false);
+  const hasAppliedDynamicOverlayRef = useRef(false);
+  const stylesIncludeRuleOverlayRef = useRef(Boolean(cachedRuleOverlayModule));
+  const stylesIncludeDynamicOverlayRef = useRef(Boolean(cachedDynamicOverlayModule));
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
   );
@@ -541,13 +581,13 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
     const cy = cytoscape({
       container: containerRef.current,
       elements,
-      style: [
-        ...getContactMapStyles(isDarkRef.current),
-        ...ruleOverlayStyles,
-        ...dynamicOverlayStyles,
-      ],
+      style: buildActiveContactMapStyles(isDarkRef.current),
       layout: { name: 'preset' },
     });
+    stylesIncludeRuleOverlayRef.current = Boolean(cachedRuleOverlayModule);
+    stylesIncludeDynamicOverlayRef.current = Boolean(cachedDynamicOverlayModule);
+    hasAppliedRuleOverlayRef.current = false;
+    hasAppliedDynamicOverlayRef.current = false;
 
     let cancelled = false;
     cy.ready(() => {
@@ -633,24 +673,63 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
   useEffect(() => {
     if (isDarkRef.current === isDark) return;
     isDarkRef.current = isDark;
-    if (!cyRef.current) return;
-    cyRef.current.style([
-      ...getContactMapStyles(isDark),
-      ...ruleOverlayStyles,
-      ...dynamicOverlayStyles,
-    ]).update();
-    applyCytoscapeRuleOverlay(cyRef.current, ruleOverlay || null);
-    applyCytoscapeDynamicOverlay(cyRef.current, dynamicSnapshot || null);
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.style(buildActiveContactMapStyles(isDark)).update();
+    if (cachedRuleOverlayModule && (ruleOverlay || hasAppliedRuleOverlayRef.current)) {
+      cachedRuleOverlayModule.applyCytoscapeRuleOverlay(cy, ruleOverlay || null);
+    }
+    if (cachedDynamicOverlayModule && (dynamicSnapshot || hasAppliedDynamicOverlayRef.current)) {
+      cachedDynamicOverlayModule.applyCytoscapeDynamicOverlay(cy, dynamicSnapshot || null);
+    }
   }, [isDark, ruleOverlay, dynamicSnapshot]);
 
   useEffect(() => {
-    if (!cyRef.current) return;
-    applyCytoscapeRuleOverlay(cyRef.current, ruleOverlay || null);
+    const cy = cyRef.current;
+    if (!cy) return;
+    if (!ruleOverlay && !hasAppliedRuleOverlayRef.current) return;
+    let cancelled = false;
+    const apply = (mod: RuleOverlayModule) => {
+      if (cancelled || cyRef.current !== cy || cy.destroyed()) return;
+      if (!stylesIncludeRuleOverlayRef.current) {
+        stylesIncludeRuleOverlayRef.current = true;
+        cy.style(buildActiveContactMapStyles(isDarkRef.current)).update();
+      }
+      mod.applyCytoscapeRuleOverlay(cy, ruleOverlay || null);
+      hasAppliedRuleOverlayRef.current = Boolean(ruleOverlay);
+    };
+    if (cachedRuleOverlayModule) {
+      apply(cachedRuleOverlayModule);
+    } else {
+      void loadRuleOverlayModule().then(apply);
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [ruleOverlay, contactMap]);
 
   useEffect(() => {
-    if (!cyRef.current) return;
-    applyCytoscapeDynamicOverlay(cyRef.current, dynamicSnapshot || null);
+    const cy = cyRef.current;
+    if (!cy) return;
+    if (!dynamicSnapshot && !hasAppliedDynamicOverlayRef.current) return;
+    let cancelled = false;
+    const apply = (mod: DynamicOverlayModule) => {
+      if (cancelled || cyRef.current !== cy || cy.destroyed()) return;
+      if (!stylesIncludeDynamicOverlayRef.current) {
+        stylesIncludeDynamicOverlayRef.current = true;
+        cy.style(buildActiveContactMapStyles(isDarkRef.current)).update();
+      }
+      mod.applyCytoscapeDynamicOverlay(cy, dynamicSnapshot || null);
+      hasAppliedDynamicOverlayRef.current = Boolean(dynamicSnapshot);
+    };
+    if (cachedDynamicOverlayModule) {
+      apply(cachedDynamicOverlayModule);
+    } else {
+      void loadDynamicOverlayModule().then(apply);
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [dynamicSnapshot, contactMap]);
 
   const runLayout = async (layoutType: LayoutType = activeLayout) => {

@@ -131,17 +131,21 @@ describe('ContactMapTab and RegulatoryTab single-layout & lazy overlay performan
     });
   });
 
-  it('defers buildContactMapSnapshots and buildRuleOverlays until Dynamic mode or a Rule Overlay is selected', () => {
+  it('defers buildContactMapSnapshots and buildRuleOverlays until Dynamic mode or a Rule Overlay is selected', async () => {
     const { getByLabelText } = render(<ContactMapTab model={MODEL} results={RESULTS} />);
 
     expect(mocks.buildContactMapSnapshots).not.toHaveBeenCalled();
     expect(mocks.buildRuleOverlays).not.toHaveBeenCalled();
 
     fireEvent.click(getByLabelText('Dynamic'));
-    expect(mocks.buildContactMapSnapshots).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(mocks.buildContactMapSnapshots).toHaveBeenCalledTimes(1);
+    });
 
     fireEvent.change(getByLabelText('Rule Overlay'), { target: { value: '1' } });
-    expect(mocks.buildRuleOverlays).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(mocks.buildRuleOverlays).toHaveBeenCalledTimes(1);
+    });
     expect(mocks.buildRuleOverlays).toHaveBeenCalledWith([MODEL.reactionRules[1]]);
   });
 

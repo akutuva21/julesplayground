@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import type { AtomRuleGraph } from '../types/visualization';
-import { exportArGraphToGraphML } from '../services/visualization/arGraphExporter';
 import { ensureCytoscapeLayout, markCytoscapeLayoutRegistered } from '../services/visualization/cytoscapeLayouts';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
@@ -391,11 +390,13 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
             setTimeout(() => URL.revokeObjectURL(url), 0);
           }} className="text-xs h-6 px-2">PNG</Button>
           <Button variant="subtle" onClick={() => {
-             const graphml = exportArGraphToGraphML(arGraph);
-             const blob = new Blob([graphml], { type: 'application/xml;charset=utf-8' });
-             const url = URL.createObjectURL(blob);
-             const a = document.createElement('a'); a.href = url; a.download = 'regulatory_graph.graphml'; a.click();
-             setTimeout(() => URL.revokeObjectURL(url), 0);
+            void import('../services/visualization/arGraphExporter').then(({ exportArGraphToGraphML }) => {
+              const graphml = exportArGraphToGraphML(arGraph);
+              const blob = new Blob([graphml], { type: 'application/xml;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a'); a.href = url; a.download = 'regulatory_graph.graphml'; a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 0);
+            });
           }} className="text-xs h-6 px-2" title="Export for yED Graph Editor">yED</Button>
         </div>
       </div>

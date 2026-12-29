@@ -3,11 +3,8 @@ import { BNGLModel, SimulationResults } from '../../types';
 import { ContactMapViewer } from '../ContactMapViewer';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import type { ContactMap } from '../../types/visualization';
-import { buildContactMap } from '../../services/visualization/contactMapBuilder';
-import { buildRuleOverlays } from '../../services/visualization/buildRuleOverlays';
 import type { RuleOverlay } from '../../services/visualization/ruleOverlay';
-import { buildContactMapSnapshots, ContactMapSnapshot } from '../../services/visualization/dynamicContactMap';
-import { getRuleId, getRuleLabel } from '../../services/ruleIdentity';
+import type { ContactMapSnapshot } from '../../services/visualization/dynamicContactMap';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
@@ -77,17 +74,36 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
     const bng3ContactMap = bng3ResolvedForModel ? bng3State!.contactMap : null;
     const bng3Error = bng3ResolvedForModel ? bng3State!.error : null;
 
-    const localContactMap = useMemo<ContactMap>(() => {
-        if (!model || isBng3Pending || bng3ContactMap) {
-            return { nodes: [], edges: [] };
-        }
-        return buildContactMap(model.reactionRules ?? [], model.moleculeTypes, {
-            getRuleId,
-            getRuleLabel,
-        });
-    }, [model, isBng3Pending, bng3ContactMap]);
+    const needsLocalFallback = Boolean(model) && !isBng3Pending && !bng3ContactMap;
+    const [localState, setLocalState] = useState<{
+        model: BNGLModel;
+        contactMap: ContactMap;
+    } | null>(null);
 
-    const contactMap = bng3ContactMap ?? localContactMap;
+    useEffect(() => {
+        if (!needsLocalFallback || !model) {
+            return;
+        }
+        let cancelled = false;
+        void Promise.all([
+            import('../../services/visualization/contactMapBuilder'),
+            import('../../services/ruleIdentity'),
+        ]).then(([{ buildContactMap }, { getRuleId, getRuleLabel }]) => {
+            if (cancelled) return;
+            const built = buildContactMap(model.reactionRules ?? [], model.moleculeTypes, {
+                getRuleId,
+                getRuleLabel,
+            });
+            setLocalState({ model, contactMap: built });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [needsLocalFallback, model]);
+
+    const localResolvedForModel = Boolean(localState && localState.model === model);
+    const isMapPending = isBng3Pending || (needsLocalFallback && !localResolvedForModel);
+    const contactMap: ContactMap = bng3ContactMap ?? (localResolvedForModel ? localState!.contactMap : { nodes: [], edges: [] });
 
     const reactionRules = useMemo(() => model?.reactionRules ?? [], [model]);
     const ruleOverlayOptions = useMemo(
@@ -102,10 +118,36 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
         results?.speciesHeaders?.length && results?.speciesData?.length,
     );
 
-    const snapshots = useMemo(() => {
-        if (!dynamicEnabled || !results || !model || !hasDynamicSpeciesData) return [];
-        return buildContactMapSnapshots(results);
-    }, [dynamicEnabled, hasDynamicSpeciesData, results, model]);
+    const [snapshotState, setSnapshotState] = useState<{
+        model: BNGLModel;
+        results: SimulationResults;
+        snapshots: ContactMapSnapshot[];
+    } | null>(null);
+
+    useEffect(() => {
+        if (!dynamicEnabled || !results || !model || !hasDynamicSpeciesData) {
+            return;
+        }
+        if (snapshotState && snapshotState.model === model && snapshotState.results === results) {
+            return;
+        }
+        let cancelled = false;
+        void import('../../services/visualization/dynamicContactMap').then(({ buildContactMapSnapshots }) => {
+            if (cancelled) return;
+            setSnapshotState({
+                model,
+                results,
+                snapshots: buildContactMapSnapshots(results),
+            });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [dynamicEnabled, hasDynamicSpeciesData, results, model, snapshotState]);
+
+    const snapshots = (dynamicEnabled && snapshotState && snapshotState.model === model && snapshotState.results === results)
+        ? snapshotState.snapshots
+        : [];
 
     // Track previous model/results to reset state immediately during render if they change.
     // This avoids "stale" animation frames from firing for the old model during transitions.
@@ -152,18 +194,48 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
 
     // Mutual exclusion: rule overlay uses CSS classes, dynamic uses inline styles.
     // Both active at once causes inline styles to win, breaking rule highlights.
-    const selectedOverlay = useMemo<RuleOverlay | null>(() => {
-        if (dynamicEnabled || selectedOverlayIndex === null) return null;
+    const [overlayState, setOverlayState] = useState<{
+        model: BNGLModel;
+        ruleIndex: number;
+        overlay: RuleOverlay | null;
+    } | null>(null);
+
+    useEffect(() => {
+        if (dynamicEnabled || selectedOverlayIndex === null || !model) {
+            return;
+        }
         const rule = reactionRules[selectedOverlayIndex];
-        if (!rule) return null;
-        const [overlay] = buildRuleOverlays([rule]);
-        if (!overlay) return null;
-        return {
-            ...overlay,
-            ruleIndex: selectedOverlayIndex,
-            ruleName: rule.name ?? `Rule ${selectedOverlayIndex + 1}`,
+        if (!rule) return;
+        let cancelled = false;
+        void import('../../services/visualization/buildRuleOverlays').then(({ buildRuleOverlays }) => {
+            if (cancelled) return;
+            const [overlay] = buildRuleOverlays([rule]);
+            setOverlayState({
+                model,
+                ruleIndex: selectedOverlayIndex,
+                overlay: overlay
+                    ? {
+                        ...overlay,
+                        ruleIndex: selectedOverlayIndex,
+                        ruleName: rule.name ?? `Rule ${selectedOverlayIndex + 1}`,
+                    }
+                    : null,
+            });
+        });
+        return () => {
+            cancelled = true;
         };
-    }, [dynamicEnabled, reactionRules, selectedOverlayIndex]);
+    }, [dynamicEnabled, model, reactionRules, selectedOverlayIndex]);
+
+    const selectedOverlay: RuleOverlay | null = (
+        !dynamicEnabled
+        && selectedOverlayIndex !== null
+        && overlayState
+        && overlayState.model === model
+        && overlayState.ruleIndex === selectedOverlayIndex
+    )
+        ? overlayState.overlay
+        : null;
 
     const currentSnapshot: ContactMapSnapshot | null =
         (dynamicEnabled && selectedOverlayIndex === null && snapshots.length > 0)
@@ -280,7 +352,7 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
             {/* Contact Map */}
             <section className="h-full flex flex-col">
                 <div className="flex-1 min-h-[500px] border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden relative">
-                    {isBng3Pending ? (
+                    {isMapPending ? (
                         <div className="flex h-full min-h-[500px] flex-col items-center justify-center bg-white dark:bg-slate-900 rounded-lg">
                             <LoadingSpinner className="w-8 h-8 text-[#0ea5e9]" />
                             <span className="mt-3 text-sm font-medium text-slate-600 dark:text-slate-300">Computing Contact Map...</span>

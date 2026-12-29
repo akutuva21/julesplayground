@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
 // we need to spy on the builder used by RegulatoryTab to ensure it passes the
@@ -25,14 +25,16 @@ const dummyModel: BNGLModel = {
 };
 
 describe('RegulatoryTab', () => {
-  it('asks the graph builder to omit rate-law dependency atoms', () => {
+  it('asks the graph builder to omit rate-law dependency atoms', async () => {
     const rule = { name: 'r', reactants: ['A()'], products: ['B()'], rate: 'k', isBidirectional: false };
     const model: BNGLModel = { ...dummyModel, reactionRules: [rule] };
 
     render(<RegulatoryTab model={model} />);
-    expect(mockBuilder.buildAtomRuleGraph).toHaveBeenCalledWith(
-      [rule],
-      expect.objectContaining({ includeRateLawDeps: false })
-    );
+    await waitFor(() => {
+      expect(mockBuilder.buildAtomRuleGraph).toHaveBeenCalledWith(
+        [rule],
+        expect.objectContaining({ includeRateLawDeps: false })
+      );
+    });
   });
 });

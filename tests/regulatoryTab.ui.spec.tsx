@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { parseBNGL as parseBNGLStrict } from '../services/parseBNGL';
 
@@ -54,13 +54,15 @@ end reaction rules
 end model`;
 
 describe('RegulatoryTab UI edge coverage', () => {
-  it('passes expected influence edges to ARGraphViewer for unchanged species context', () => {
+  it('passes expected influence edges to ARGraphViewer for unchanged species context', async () => {
     viewerMock.onRender.mockClear();
     const model = parseBNGLStrict(NEG_FEEDBACK_MODEL);
 
     render(<RegulatoryTab model={model} />);
 
-    expect(viewerMock.onRender).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(viewerMock.onRender).toHaveBeenCalled();
+    });
     const arGraph = viewerMock.onRender.mock.calls.at(-1)?.[0] as
       | { nodes: Array<{ id: string }>; edges: Array<{ from: string; to: string; edgeType: string }> }
       | undefined;
