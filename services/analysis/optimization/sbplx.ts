@@ -81,10 +81,19 @@ export async function sbplx(
 
     // Current best point.
     const x = [...x0];
+    if (signal?.aborted) {
+        return { x, value: Infinity, nEval: 0, iterations: 0, converged: false, stopReason: 'aborted' };
+    }
+
     let fx = await f(x);
     let nEval = 1;
     let iter = 0;
     let prevFx = Infinity;
+    let improvedInCycle = false;
+
+    if (signal?.aborted) {
+        return { x, value: fx, nEval, iterations: 0, converged: false, stopReason: 'aborted' };
+    }
 
     // Step sizes per dimension.
     const step = new Float64Array(n);
@@ -109,17 +118,23 @@ export async function sbplx(
             return { x, value: fx, nEval, iterations: iter, converged: false, stopReason: 'aborted' };
         }
 
-        // Check convergence on function value.
-        if (iter > 0 && Math.abs(prevFx - fx) < ftol) {
-            return { x, value: fx, nEval, iterations: iter, converged: true, stopReason: 'converged_f' };
-        }
-
-        // Check convergence on parameter values.
-        if (iter > 0 && paramChangeNorm(delta, n) < xtol) {
-            return { x, value: fx, nEval, iterations: iter, converged: true, stopReason: 'converged_x' };
+        // Check convergence after a completed cycle.
+        // Only treat a non-improving cycle as converged once step sizes have shrunk below xtol;
+        // otherwise continue so the shrunk step sizes are actually explored.
+        if (iter > 0) {
+            if (improvedInCycle && Math.abs(prevFx - fx) < ftol) {
+                return { x, value: fx, nEval, iterations: iter, converged: true, stopReason: 'converged_f' };
+            }
+            if (improvedInCycle && paramChangeNorm(delta, n) < xtol) {
+                return { x, value: fx, nEval, iterations: iter, converged: true, stopReason: 'converged_x' };
+            }
+            if (!improvedInCycle && paramChangeNorm(step, n) < Math.max(xtol, 1e-12)) {
+                return { x, value: fx, nEval, iterations: iter, converged: true, stopReason: 'converged_x' };
+            }
         }
 
         prevFx = fx;
+        improvedInCycle = false;
 
         // Sort dimensions by |delta| descending (most sensitive first).
         perm.sort((a, b) => Math.abs(delta[b]) - Math.abs(delta[a]));
@@ -129,7 +144,9 @@ export async function sbplx(
 
         // Optimize each subspace in sequence.
         for (const sub of subspaces) {
-            if (signal?.aborted) break;
+            if (signal?.aborted) {
+                return { x, value: fx, nEval, iterations: iter, converged: false, stopReason: 'aborted' };
+            }
             if (nEval >= maxEval) break;
 
             const subDim = sub.length;
@@ -165,6 +182,7 @@ export async function sbplx(
 
             // Update best point and delta.
             if (nmResult.value < fx) {
+                improvedInCycle = true;
                 for (let j = 0; j < subDim; j++) {
                     delta[sub[j]] = nmResult.x[j] - x[sub[j]];
                     x[sub[j]] = nmResult.x[j];
@@ -183,6 +201,10 @@ export async function sbplx(
                     step[sub[j]] *= 0.5;
                 }
             }
+
+            if (signal?.aborted || nmResult.stopReason === 'aborted') {
+                return { x, value: fx, nEval, iterations: iter, converged: false, stopReason: 'aborted' };
+            }
         }
 
         iter++;
@@ -196,6 +218,10 @@ export async function sbplx(
                 bestX: Float64Array.from(x),
             });
         }
+    }
+
+    if (signal?.aborted) {
+        return { x, value: fx, nEval, iterations: iter, converged: false, stopReason: 'aborted' };
     }
 
     return {
