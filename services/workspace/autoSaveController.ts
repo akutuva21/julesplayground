@@ -72,6 +72,17 @@ export class AutoSaveController {
     this.pending.set(path, { content, timer });
   }
 
+  /** Immediately write explicit `content` for `path` (e.g., manual Cmd+S when auto-save is off or retrying after an error). */
+  async save(path: string, content: string): Promise<void> {
+    if (this.pausedForConflict.has(path)) {
+      return;
+    }
+    const existing = this.pending.get(path);
+    if (existing?.timer) clearTimeout(existing.timer);
+    this.pending.delete(path);
+    await this.enqueueWrite(path, content, false);
+  }
+
   /** Immediately flush any pending write for `path` (e.g., on Cmd+S, blur, or tab switch). */
   async flush(path: string): Promise<void> {
     if (this.pausedForConflict.has(path)) {
