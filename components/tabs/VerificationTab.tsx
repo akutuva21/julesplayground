@@ -387,7 +387,15 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                     {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
-                    <Button onClick={addConstraint} disabled={observableNames.length === 0}>
+                    <Button
+                        onClick={addConstraint}
+                        disabled={observableNames.length === 0}
+                        title={
+                            observableNames.length === 0
+                                ? 'Add at least one observable in "begin observables" to create constraints.'
+                                : undefined
+                        }
+                    >
                         + Add Constraint
                     </Button>
                 </div>
@@ -570,6 +578,13 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                     <Button
                         onClick={runVerification}
                         disabled={!hasSimulationData || hasValidationErrors}
+                        title={
+                            !hasSimulationData
+                                ? 'Run a simulation first to verify constraints.'
+                                : hasValidationErrors
+                                    ? 'Fix invalid constraint inputs above before verifying.'
+                                    : undefined
+                        }
                     >
                         Run Verification
                     </Button>

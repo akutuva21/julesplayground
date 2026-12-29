@@ -29,10 +29,12 @@ function shouldUseBioModelsProxy(): boolean {
   const explicitBase = getEnvString('VITE_BIOMODELS_API_BASE');
   if (explicitBase) return explicitBase.startsWith('/');
 
-  // In Vite dev mode, always use the local proxy to avoid browser CORS limits.
+  // Only route through the Vite dev server proxy in actual dev mode.
+  // Production builds served on localhost/127.0.0.1 (e.g. `vite preview`) do not expose `/api/biomodels`.
   try {
-    if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env?.DEV) {
-      return true;
+    const metaEnv = (import.meta as ImportMeta & { env?: Record<string, unknown> }).env;
+    if (metaEnv && typeof metaEnv.DEV === 'boolean') {
+      return metaEnv.DEV;
     }
   } catch {
     // ignore env access failures and fall through to hostname checks
@@ -131,7 +133,7 @@ const normalizeZipPath = (entryPath: string): string => {
 const parseManifestSbmlEntries = (manifestXml: string): string[] => {
   const entries: string[] = [];
   const contentTagRe = /<\s*content\b([^>]*)>/gi;
-  let match: RegExpExecArray | null = null;
+  let match: RegExpExecArray | null;
   while ((match = contentTagRe.exec(manifestXml)) !== null) {
     const attrs = match[1] ?? '';
     const locationMatch = attrs.match(/\blocation\s*=\s*["']([^"']+)["']/i);

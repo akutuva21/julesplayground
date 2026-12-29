@@ -196,6 +196,8 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const isSubmittingRenameRef = useRef(false);
 
   // Reset search/filter and transient inline edit state whenever the active workspace changes or closes.
   const currentWorkspaceId = snapshot.workspace?.id ?? null;
@@ -211,6 +213,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
     setRenameValue('');
     setRenameError(null);
     setPendingDeletePath(null);
+    setActionError(null);
   }
 
   const zipInputRef = useRef<HTMLInputElement>(null);
@@ -270,10 +273,16 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
       const safeFile = `${(currentModelName || 'model').replace(/[^a-zA-Z0-9_-]+/g, '_')}.bngl`;
       initialFiles = { [safeFile]: currentEditorCode };
     }
-    const ok = await onCreateBrowserProject(trimmed, initialFiles);
-    if (ok) {
-      setIsCreatingProject(false);
-      setNewProjectName('');
+    setActionError(null);
+    try {
+      const ok = await onCreateBrowserProject(trimmed, initialFiles);
+      if (ok) {
+        setIsCreatingProject(false);
+        setNewProjectName('');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setActionError(msg || 'Could not create browser project.');
     }
   };
 
@@ -287,14 +296,20 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
     }
     const raw = inlineCreateName.trim();
     setInlineCreateError(null);
-    if (inlineCreate.kind === 'file') {
-      const fileName = raw.includes('.') ? raw : `${raw}.bngl`;
-      await onCreateFile(inlineCreate.parentDir, fileName);
-    } else {
-      await onCreateFolder(inlineCreate.parentDir, raw);
+    setActionError(null);
+    try {
+      if (inlineCreate.kind === 'file') {
+        const fileName = raw.includes('.') ? raw : `${raw}.bngl`;
+        await onCreateFile(inlineCreate.parentDir, fileName);
+      } else {
+        await onCreateFolder(inlineCreate.parentDir, raw);
+      }
+      setInlineCreate(null);
+      setInlineCreateName('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setInlineCreateError(msg || `Could not create ${inlineCreate.kind}.`);
     }
-    setInlineCreate(null);
-    setInlineCreateName('');
   };
 
   const handleSubmitRename = async (e: React.FormEvent) => {
@@ -307,9 +322,39 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
     }
     const trimmed = renameValue.trim();
     const target = renamingPath;
-    setRenamingPath(null);
     setRenameError(null);
-    await onRenameEntry(target, trimmed);
+    setActionError(null);
+    isSubmittingRenameRef.current = true;
+    try {
+      await onRenameEntry(target, trimmed);
+      setRenamingPath(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setRenameError(msg || 'Could not rename item.');
+    } finally {
+      isSubmittingRenameRef.current = false;
+    }
+  };
+
+  const handleConfirmDelete = async (entryPath: string) => {
+    setPendingDeletePath(null);
+    setActionError(null);
+    try {
+      await onDeleteEntry(entryPath);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setActionError(msg || 'Could not delete item.');
+    }
+  };
+
+  const handleImportZipFile = async (file: File) => {
+    setActionError(null);
+    try {
+      await onImportZip(file);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setActionError(msg ? `Could not import ZIP: ${msg}` : 'Could not import ZIP archive.');
+    }
   };
 
   const renderNodes = (nodes: WorkspaceNode[], depth = 0): React.ReactNode => {
@@ -372,6 +417,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                     if (renameError) setRenameError(null);
                   }}
                   onBlur={() => {
+                    if (isSubmittingRenameRef.current || renameError) return;
                     setRenamingPath(null);
                     setRenameError(null);
                   }}
@@ -469,8 +515,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setPendingDeletePath(null);
-                    void onDeleteEntry(node.path);
+                    void handleConfirmDelete(node.path);
                   }}
                   className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
                 >
@@ -816,7 +861,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
-                      if (file) void onImportZip(file);
+                      if (file) void handleImportZipFile(file);
                       e.target.value = '';
                     }}
                   />
@@ -900,6 +945,24 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
               </div>
             )}
           </div>
+
+          {/* Workspace Action Error Banner */}
+          {actionError && (
+            <div
+              role="alert"
+              className="mx-2 mt-2 flex items-start justify-between gap-2 rounded border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-2 text-[11px] text-rose-800 dark:text-rose-200"
+            >
+              <span className="break-words">{actionError}</span>
+              <button
+                type="button"
+                aria-label="Dismiss workspace error"
+                onClick={() => setActionError(null)}
+                className="shrink-0 rounded px-1 text-rose-600 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-900/40"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {/* Recovery Drafts Banner */}
           {snapshot.recoveryDrafts.length > 0 && (

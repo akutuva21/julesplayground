@@ -1,30 +1,54 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Input } from './ui/Input';
 import { Button } from './ui/Button';
 import { getBioModelsApiBase } from '../services/bioModelsImport';
 
+const DEFAULT_BIOMODELS_SEARCH_TIMEOUT_MS = 15_000;
+
 interface BioModelsSearchProps {
   onImportById: (id: string) => void;
+  timeoutMs?: number;
 }
 
 /**
- * Minimal BioModels search UI (draft):
+ * Minimal BioModels search UI:
  * - calls BioModels search endpoint with `format=json` and displays results
- * - each result shows ID, name and a small Import button that triggers an import
- *
- * Note: This is a draft UX optimized for quick prototyping. It intentionally
- * keeps the UI lightweight and uses the public BioModels API (may be rate
- * limited). For production, consider pagination, debouncing, and richer
- * metadata presentation.
+ * - each result shows ID, name and an Import button that triggers an import
  */
-export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }) => {
+export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({
+  onImportById,
+  timeoutMs = DEFAULT_BIOMODELS_SEARCH_TIMEOUT_MS,
+}) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastSearchedQuery, setLastSearchedQuery] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cacheRef = useRef(new Map<string, Array<{ id: string; name: string }>>());
+
+  const clearPendingTimeout = () => {
+    if (timeoutRef.current !== null) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearPendingTimeout();
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
+  const cancelSearch = () => {
+    clearPendingTimeout();
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+  };
 
   const buildSearchQuery = (term: string): string => `(${term}) AND modelformat:SBML`;
 
@@ -41,9 +65,16 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
       return;
     }
 
+    clearPendingTimeout();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    let timedOut = false;
+
+    timeoutRef.current = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
     setLoading(true);
     setError(null);
@@ -56,10 +87,22 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
         headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error(`Search failed: ${res.status}`);
-      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(`BioModels returned HTTP ${res.status}. Try again or import directly by ID (e.g., BIOMD0000000001).`);
+      }
+      const contentType = res.headers?.get?.('content-type') ?? '';
+      if (contentType && /text\/html/i.test(contentType)) {
+        throw new Error('BioModels returned an HTML page instead of JSON search results. Try again or import directly by ID (e.g., BIOMD0000000001).');
+      }
+      let json: Record<string, unknown>;
+      try {
+        json = (await res.json()) as Record<string, unknown>;
+      } catch {
+        throw new Error('BioModels returned an unreadable response. The service may be temporarily unavailable—try again or import by model ID.');
+      }
+      if (controller.signal.aborted) return;
       // The API returns results in different shapes depending on version; normalize
-      const rawHits: Array<Record<string, unknown>> = json.models || json.results || json.data || [];
+      const rawHits = (json.models || json.results || json.data || []) as Array<Record<string, unknown>>;
       const hits: Array<{ id: string; name: string }> = rawHits
         .filter((r) => !r.format || String(r.format).toUpperCase() === 'SBML')
         .map((r) => ({
@@ -72,15 +115,26 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
       setResults(hits);
       setLastSearchedQuery(q);
     } catch (e: unknown) {
+      if (timedOut) {
+        setError('BioModels search timed out. The remote repository may be slow or unreachable—try again or use Load → Import from BioModels with a model ID (e.g., BIOMD0000000001).');
+        setLastSearchedQuery(q);
+        return;
+      }
       if (e instanceof Error && e.name === 'AbortError') return;
       console.warn('BioModels search error', e);
-      setError(e instanceof Error ? e.message : String(e));
+      const rawMsg = e instanceof Error ? e.message : String(e);
+      if (/failed to fetch|networkerror|load failed/i.test(rawMsg)) {
+        setError('Could not reach the BioModels repository (network or CORS error). Try again or use Load → Import from BioModels with a direct model ID.');
+      } else {
+        setError(rawMsg);
+      }
       setLastSearchedQuery(q);
     } finally {
+      clearPendingTimeout();
       if (abortRef.current === controller) {
         abortRef.current = null;
+        setLoading(false);
       }
-      setLoading(false);
     }
   };
 
@@ -98,7 +152,18 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
           placeholder="Search SBML BioModels (e.g., MAPK)"
           aria-label="Search BioModels repository"
         />
-        <Button onClick={runSearch} disabled={loading || !query.trim()}>{loading ? 'Searching...' : 'Search'}</Button>
+        <Button
+          onClick={runSearch}
+          disabled={loading || !query.trim()}
+          title={!query.trim() ? 'Enter a biological keyword (e.g., MAPK or EGFR) to search BioModels' : undefined}
+        >
+          {loading ? 'Searching...' : 'Search'}
+        </Button>
+        {loading && (
+          <Button variant="subtle" onClick={cancelSearch} title="Cancel in-progress BioModels search">
+            Cancel
+          </Button>
+        )}
       </div>
 
       <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">

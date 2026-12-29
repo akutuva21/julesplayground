@@ -404,3 +404,53 @@ Seed `2026-12-28-df3039d43a7f459d` combines the date with eight random bytes. Ea
 ### Verification
 
 Nine focused Vitest checks (six failed before changes), type-check, changed-file ESLint (zero errors), dead-code and suppression budgets, fast (1,193), full safe (946), quick build, dist verification, Chromium BNG3 smoke and before/after Playwright preview checks passed. The smoke test needed exclusive use of Vite preview. Separate workspace-wide lint reported 164 errors in 42 unchanged files.
+
+---
+
+## 2026-12-29 — Exploratory Live-Site Audit & Fixes
+
+- **Target:** `https://ruleworld.github.io/bngplayground/`, viewport `1280x800` (Explorer closed and open — `0px` horizontal overflow).
+- **Stacked base & deduplication:** Stacked on `#1237` (`fix/live-audit-2026-12-28`); reviewed all open PRs (`#1215`–`#1244`) and verified every candidate against a freshly built local preview of `origin/fix/live-audit-2026-12-28` before fixing.
+- **Random models tested (seeded `2026-12-29-b9b6e4dd`):**
+  - Default `AB` (ODE, plus careless empty/gibberish/undefined-parameter/negative-seed/zero-observable/zero-parameter editor abuse, negative/blank `T End`, rapid Parameter Slider drags, all 6 Editor exports, and Share URL round-trip)
+  - `Energy Transport Pump` (Feature Demos & NFsim — energy-pattern ODE; `.net`, `.sedml`, `.omex` verified; SBML/ODE rejection already improved in `#1233`)
+  - `JAK STAT Cytokine Signaling` (Immunology — ODE; `.sbml`, `.sedml`, `.omex` verified, all 5 Network subtabs checked)
+  - `Jung 2017` (Neuroscience — upstream RuleHub model with unresolved expression symbols; Parse correctly blocked Run with `[COMPILE_INVALID]`)
+  - `NFsim Coarse Graining` (Feature Demos & NFsim — NFsim simulation verified)
+  - `Quasi Equilibrium` (gallery search `"equil"`) + custom 2-stage `equil`/`stim` `continue=>1` protocol model
+- **Live-site findings already resolved on base (`fix/live-audit-2026-12-28`, awaiting Pages deploy):**
+  - Designer Mode `Sync and Visualize` enabled on blank/all-invalid text (already guarded by `getDesignerGrammarSyncState` on base).
+  - Profile Likelihood immediate `sample_times cannot extend beyond t_end` failure on default `AB` CSV (already resolved on base).
+  - Generic `"Failed to export ODE file. Check console for details."` on `Energy Transport Pump` (already fixed in `#1233`).
+- **Controls & tabs exercised:**
+  - **Header & modals:** Code / Designer Mode (blank & plain-English input tests), Explorer toggle, inline rename (blank + custom), Share modal (+ URL round-trip restore), Syntax Guide, About, light/dark theme toggle.
+  - **Editor toolbar & exports:** Models gallery (`Example Gallery` + `BioModels Repository`), Format, Parse, Run, Simulation Options popover (`Auto`/`ODE`/`SSA`/`PLA`/`PSA`/`NFsim`, `T End`, `Steps`), Parameter Sliders, Editor exports (`BNGL`, `SBML`, `SED-ML`, `OMEX`, `NET`, `ODE`).
+  - **Time Courses & Network:** X/Y linear-log scales, Reset View, Current View ZIP (`manifest.json`, `README.md`, `current-view.csv` verified via `jszip`), all 5 Network subtabs (`Contact Map`, `Regulatory`, `Rules`, `Influence`, `Analysis`).
+  - **All 18 Analysis dropdown tabs (pre-sim, post-sim, and zero-parameter/zero-observable stress):** Parameter Scan, Local Sensitivity, Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State (+ model-switch stale-state check), Bifurcation Analysis (+ model-switch check), Temporal Info Theory, Trajectory Explorer (5-run ensemble + export modal + zero-observable check), Flux Analysis, Rule Cartoons, What-If Compare, Verification, Model Explorer (`umap.html` iframe + 2D/3D toggle + search), Jupyter Export (`model_analysis.ipynb`, 18 cells JSON verified), Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Created Browser Project, created file (`extra_model.bngl`), tested duplicate file creation (`AB.bngl`), tweaked Simulation Options (`T End=42`, `Steps=84`), exported project ZIP (`jszip` verified), closed project, reopened from Recent Projects and confirmed files and options persisted.
+
+### Findings Reproduced on Base and Fixed in This PR
+
+1. **[HIGH / Runtime & Explorer UX] Unhandled promise rejections (`pageerror`) and silent failures on Workspace Explorer file/folder create, rename, delete, and ZIP import (`components/workspace/FileNavigator.tsx`)**
+   - **Repro:** Open `Explorer` → create Browser Project (`OPFS`) → click `File` (`New BNGL file`) → type existing filename `AB.bngl` and press Enter. `handleSubmitInlineCreate` awaited `onCreateFile` without `try/catch`, throwing an uncaught `Error: File already exists: AB.bngl` `pageerror` with zero inline error message; `handleSubmitRename` cleared `renamingPath` before awaiting `onRenameEntry` without `try/catch`; delete and ZIP import fired unguarded promises.
+   - **Fix:** Wrapped inline create, rename, delete, ZIP import, and project creation handlers in `try/catch`. Failed creates and renames now keep their inputs open with inline `role="alert"` messages (and preserve the input on blur while an error is shown); delete and ZIP import errors display a dismissible `role="alert"` banner inside Explorer with zero uncaught `pageerror`s.
+2. **[HIGH / Beginner UX] `BioModelsSearch` hangs indefinitely on `"Searching..."` with no timeout, no Cancel button, no unmount abort, and broken local production preview proxy routing (`components/BioModelsSearch.tsx`, `services/bioModelsImport.ts`)**
+   - **Repro:** Open `Models` → `BioModels Repository` → search `"MAPK"`. On a slow/unresponsive endpoint, `fetch()` had no timeout and no Cancel button, trapping beginners on a disabled `"Searching..."` button; in production builds served on `localhost`/`127.0.0.1` (`vite preview`), `shouldUseBioModelsProxy()` routed to non-existent `/api/biomodels` despite `import.meta.env.DEV === false`; empty queries disabled `Search` with no `title` tooltip.
+   - **Fix:** Scoped `/api/biomodels` proxy routing strictly to `import.meta.env.DEV === true` (or explicit `VITE_BIOMODELS_API_BASE`). Added a 15s search timeout with plain-English recovery guidance, an active `Cancel` button while searching, unmount `AbortController` + timer cleanup, disabled `Search` tooltip, and HTML/non-JSON/network error formatting.
+3. **[MEDIUM–HIGH / Beginner UX] `TrajectoryExplorerTab` runs 50 stochastic simulations on 0-observable models only to show a blank screen, and `VerificationTab` omits disabled-button tooltips (`components/tabs/TrajectoryExplorerTab.tsx`, `components/tabs/VerificationTab.tsx`)**
+   - **Repro:** Parse a valid model with an empty `begin observables` block → open `Trajectory Explorer` → `Run Ensemble` stays enabled and runs 50 SSA trajectories in workers, but the results view is gated on `observables.length > 0`, leaving a blank screen with zero explanation. In `Verification`, `+ Add Constraint` (0 observables) and `Run Verification` (pre-simulation / invalid inputs) disabled with `title={null}`.
+   - **Fix:** Disabled `Run Ensemble` when `model.observables.length === 0` with an explanatory `title` tooltip, inline `role="status"` guidance, and a guard in `runEnsemble()`. Added plain-English `title` tooltips to disabled `+ Add Constraint` and `Run Verification` buttons in `VerificationTab`.
+4. **[MEDIUM / Beginner UX] `ParameterEstimationTab` omits disabled `Run Estimation` tooltips and leaves `Auto-Generate` enabled on 0-observable models (`components/tabs/ParameterEstimationTab.tsx`)**
+   - **Repro:** Open `Parameter Estimation (VI)` on any model → `Run Estimation` is disabled with `title={null}`. On a 0-parameter model, `1. Select Parameters` renders an empty list saying `"At least one parameter must be selected."`; on a 0-observable model, `Auto-Generate` remains enabled and writes malformed `time, ` CSV.
+   - **Fix:** Added `runDisabledReason` tooltip on `Run Estimation` covering every disabled state, explicit zero-parameter `role="status"` guidance in section 1, and zero-observable guards disabling `Auto-Generate` with a clear tooltip and inline notice.
+
+### Verification
+
+- Added regression suite `tests/ui/LiveAuditUxAndResilience20261229.spec.tsx` (9 focused tests covering all 4 fixes).
+- `npm run type-check`: PASS (0 errors).
+- Changed-file `npx eslint`: PASS (0 errors across all 7 modified/added `.ts`/`.tsx` files).
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched).
+- `npm run test:fast`: PASS (`136/136` files, `1,202/1,202` tests).
+- `npm run build:quick && npm run build:verify`: PASS.
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS.
+- Rebuilt local preview Playwright reproducer (`1280x800`): PASS across all 4 fixes (`0` `pageerror`s).

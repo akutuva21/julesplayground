@@ -390,7 +390,43 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
 
   const hasDataInput = importMode === 'csv' ? parsedData.length > 0 : (hasRequiredPetabFiles || petabText.trim().length > 0);
   const hasObservableOverlap = importMode === 'csv' ? sharedObsNames.length > 0 : true;
-  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && estimationValidation.isValid && !isRunning;
+  const hasModelObservables = observableNames.length > 0;
+  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasModelObservables && hasDataInput && hasObservableOverlap && estimationValidation.isValid && !isRunning;
+
+  const runDisabledReason = useMemo(() => {
+    if (isRunning) return 'Parameter estimation is currently running.';
+    if (importMode === 'csv' && parameterNames.length === 0) {
+      return 'This model has no named parameters in a "begin parameters" block. Add at least one parameter to estimate.';
+    }
+    if (importMode === 'csv' && selectedParams.length === 0) {
+      return 'Select at least one parameter in section 1 above.';
+    }
+    if (!hasModelObservables) {
+      return 'This model has no observables in a "begin observables" block. Add at least one observable to fit data.';
+    }
+    if (!hasDataInput) {
+      return importMode === 'csv'
+        ? 'Click Auto-Generate or paste experimental CSV data to enable estimation.'
+        : 'Paste or upload PEtab parameter and measurement files to enable estimation.';
+    }
+    if (!hasObservableOverlap) {
+      return 'Experimental data columns must match at least one model observable.';
+    }
+    if (!estimationValidation.isValid) {
+      return estimationValidation.errors[0];
+    }
+    return undefined;
+  }, [
+    estimationValidation.errors,
+    estimationValidation.isValid,
+    hasDataInput,
+    hasModelObservables,
+    hasObservableOverlap,
+    importMode,
+    isRunning,
+    parameterNames.length,
+    selectedParams.length,
+  ]);
 
   const handlePetabFileUpload = async (
     key: PetabFileKey,
@@ -447,6 +483,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
 
   const handleAutoGenerateInput = async () => {
     if (!model) return;
+    if (model.observables.length === 0) {
+      setError('Cannot auto-generate data because this model has no observables. Add at least one observable in a "begin observables" block.');
+      return;
+    }
     generationRef.current?.abort();
     const controller = new AbortController();
     generationRef.current = controller;
@@ -826,7 +866,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               </label>
             ))}
           </div>
-          {selectedParams.length === 0 && (
+          {parameterNames.length === 0 ? (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium" role="status">
+              This model has no named parameters in a &ldquo;begin parameters&rdquo; block. Add at least one parameter to estimate.
+            </p>
+          ) : selectedParams.length === 0 && (
             <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
               ⚠️ At least one parameter must be selected.
             </p>
@@ -951,10 +995,16 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
             variant="primary"
             onClick={handleRunEstimation}
             disabled={!canRun}
+            title={runDisabledReason}
           >
             {isRunning ? 'Running Estimation...' : 'Run Estimation'}
           </Button>
-          {!isRunning && !hasDataInput && (
+          {!isRunning && !hasModelObservables && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-2 font-medium" role="status">
+              This model has no observables defined. Add at least one observable in &ldquo;begin observables&rdquo; to fit data.
+            </p>
+          )}
+          {!isRunning && hasModelObservables && !hasDataInput && (
             <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-2" role="status">
               {importMode === 'csv'
                 ? 'Click Auto-Generate or paste CSV measurements above to enable estimation.'
@@ -989,6 +1039,12 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                   variant="subtle" 
                   className="h-6 px-2 text-[10px]" 
                   onClick={handleAutoGenerateInput}
+                  disabled={isRunning || !hasModelObservables}
+                  title={
+                    !hasModelObservables
+                      ? 'Add at least one observable in "begin observables" before auto-generating synthetic data.'
+                      : 'Generate synthetic noisy data from the current model'
+                  }
                 >
                   Auto-Generate
                 </Button>
