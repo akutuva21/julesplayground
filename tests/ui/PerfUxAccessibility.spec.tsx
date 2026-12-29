@@ -24,6 +24,7 @@ import { ResultsExportControl } from '../../components/ResultsExportDialog';
 import { CheatsheetModal } from '../../components/CheatsheetModal';
 import { ParameterPanel } from '../../components/ParameterPanel';
 import { RuleChangeBadges } from '../../components/RuleChangeBadges';
+import { CompactRuleVisualization } from '../../components/CompactRuleVisualization';
 import { BifurcationTab } from '../../components/tabs/BifurcationTab';
 import { TemporalAnalysisTab } from '../../components/tabs/TemporalAnalysisTab';
 import { SobolSensitivityTab } from '../../components/tabs/SobolSensitivityTab';
@@ -990,5 +991,56 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(abcSource).toContain('dark:text-indigo-200');
     expect(abcSource).toContain('BNG3 Posterior Means</h3>');
     expect(abcSource).toContain('Detailed Parameter Statistics');
+  });
+
+  it('uses WCAG AA contrast backgrounds on CompactRuleVisualization operation badges', () => {
+    const { container } = render(
+      <CompactRuleVisualization
+        ruleId="r1"
+        displayName="Bind_and_Mod"
+        rule={{
+          name: 'Bind_and_Mod',
+          rate: 'k1',
+          context: [],
+          operations: [
+            { type: 'bind', target: 'A.b-B.a', bondLabel: '!1' },
+            { type: 'unbind', target: 'A.b-B.a', bondLabel: '!1' },
+            { type: 'state_change', target: 'A.Y', from: 'U', to: 'P' },
+            { type: 'add_molecule', target: 'C' },
+          ],
+        }}
+      />,
+    );
+
+    const html = container.innerHTML;
+    expect(html).toContain('bg-emerald-700 text-white');
+    expect(html).toContain('bg-rose-700 text-white');
+    expect(html).toContain('bg-sky-700 text-white');
+    expect(html).toContain('bg-violet-700 text-white');
+    expect(html).not.toContain('bg-emerald-500');
+    expect(html).not.toContain('bg-rose-500');
+    expect(html).not.toContain('bg-sky-500');
+    expect(html).not.toContain('bg-violet-500');
+  });
+
+  it('uses WCAG AA red-700/red-300 contrast for invalid DesignerPanelContent logic parser cards', () => {
+    const { container } = render(
+      <DesignerPanel
+        text="this is invalid syntax"
+        onTextChange={vi.fn()}
+        onCodeChange={vi.fn()}
+        onParse={vi.fn(async () => null)}
+        onSimulate={vi.fn()}
+      />,
+    );
+
+    const invalidType = within(container).getByText('INVALID');
+    expect(invalidType.className).not.toContain('opacity-70');
+    expect(invalidType.className).toContain('text-slate-700');
+
+    const errorEl = container.querySelector('.text-red-700');
+    expect(errorEl).not.toBeNull();
+    expect(errorEl?.className).toContain('dark:text-red-300');
+    expect(container.querySelector('.text-red-600')).toBeNull();
   });
 });

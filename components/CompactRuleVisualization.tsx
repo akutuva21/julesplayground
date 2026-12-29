@@ -4,11 +4,11 @@ import type { RuleChangeSummary } from '../services/ruleAnalysis/ruleChangeTypes
 import type { CompactRule, RuleOperation, VisualizationComponent } from '../types/visualization';
 
 const operationStyles: Record<RuleOperation['type'], string> = {
-  bind: 'bg-emerald-500 text-white',
-  unbind: 'bg-rose-500 text-white',
-  state_change: 'bg-sky-500 text-white',
-  add_molecule: 'bg-violet-500 text-white',
-  remove_molecule: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-100',
+  bind: 'bg-emerald-700 text-white',
+  unbind: 'bg-rose-700 text-white',
+  state_change: 'bg-sky-700 text-white',
+  add_molecule: 'bg-violet-700 text-white',
+  remove_molecule: 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-100',
 };
 
 const operationLabel: Record<RuleOperation['type'], string> = {
@@ -51,7 +51,7 @@ const renderComponent = (component: VisualizationComponent): React.JSX.Element =
   return (
     <span className="mr-1 inline-flex items-baseline gap-1">
       <span className="font-medium">{component.name}{state}{bond}</span>
-      {reqGlyph && <span aria-hidden="true" className="text-xs text-slate-400">{reqGlyph}</span>}
+      {reqGlyph && <span aria-hidden="true" className="text-xs text-slate-600 dark:text-slate-300">{reqGlyph}</span>}
     </span>
   );
 };
@@ -95,7 +95,7 @@ export const CompactRuleVisualization = React.memo<CompactRuleVisualizationProps
     >
       <div className="mb-3 flex items-center justify-between gap-4">
         <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{displayName}</span>
-        <span className="text-xs font-mono text-slate-500 dark:text-slate-300">k = {rule.rate}</span>
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-300">k = {rule.rate}</span>
       </div>
       {classification && (
         <div className="mb-4 rounded-md border border-slate-100 bg-slate-50 p-2 text-xs text-slate-600 dark:border-slate-700/70 dark:bg-slate-800/60 dark:text-slate-300">
@@ -110,9 +110,9 @@ export const CompactRuleVisualization = React.memo<CompactRuleVisualizationProps
       )}
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-300">Context</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Context</div>
           {rule.context.length === 0 ? (
-            <div className="text-xs text-slate-500 dark:text-slate-300">No explicit reactant context.</div>
+            <div className="text-xs text-slate-600 dark:text-slate-300">No explicit reactant context.</div>
           ) : (
             <div className="space-y-2">
               {rule.context.map((molecule, idx) => (
@@ -136,7 +136,7 @@ export const CompactRuleVisualization = React.memo<CompactRuleVisualizationProps
           )}
         </div>
         <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-300">Operations</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Operations</div>
           {hasOperations ? (
             <div className="flex flex-wrap gap-3">
               {rule.operations.map((operation, idx) => (
@@ -150,7 +150,7 @@ export const CompactRuleVisualization = React.memo<CompactRuleVisualizationProps
               ))}
             </div>
           ) : (
-            <div className="text-xs text-slate-500 dark:text-slate-300">No net change detected.</div>
+            <div className="text-xs text-slate-600 dark:text-slate-300">No net change detected.</div>
           )}
         </div>
       </div>
