@@ -547,12 +547,23 @@ export class WorkspaceManager {
       return existing;
     }
 
+    const provider = this.provider;
     const maxBytes = options?.allowLarge ? Number.MAX_SAFE_INTEGER : MAX_EDITOR_FILE_BYTES;
-    const read = await this.provider.readFile(norm, maxBytes);
-    const readOnly = this.provider.readOnly || isReadOnlyByDefault(norm) || Boolean(read.tooLarge);
+    const read = await provider.readFile(norm, maxBytes);
+    if (this.provider !== provider) return null;
+
+    const alreadyOpen = this.findTabByPath(norm);
+    if (alreadyOpen) {
+      if (options?.activate !== false) {
+        await this.switchToTab(alreadyOpen.id);
+      }
+      return alreadyOpen;
+    }
+
+    const readOnly = provider.readOnly || isReadOnlyByDefault(norm) || Boolean(read.tooLarge);
 
     const tab: OpenTab = {
-      id: makeTabId(this.provider.id, norm),
+      id: makeTabId(provider.id, norm),
       path: norm,
       title: getBaseName(norm),
       isScratch: false,
@@ -701,7 +712,15 @@ export class WorkspaceManager {
 
   async saveNow(tabId?: string): Promise<void> {
     const target = tabId ? this.openTabs.find((t) => t.id === tabId) : this.getActiveTab();
-    if (!target || target.isScratch || !target.path || target.readOnly) return;
+    if (!target || target.isScratch || !target.path || target.readOnly || target.conflict) return;
+    if (
+      target.saveState === 'dirty' ||
+      target.saveState === 'error' ||
+      target.content !== target.savedContent
+    ) {
+      await this.autoSave.save(target.path, target.content);
+      return;
+    }
     await this.autoSave.flush(target.path);
   }
 
@@ -805,15 +824,23 @@ export class WorkspaceManager {
       : joinPath(getParentPath(oldNorm), newNameOrPath.trim());
     if (!targetNorm || targetNorm === oldNorm) return;
 
-    // Flush any pending write before rename
-    await this.autoSave.flush(oldNorm);
-    this.autoSave.cancel(oldNorm);
+    // Flush and cancel any pending writes on the entry itself or any nested open files
+    const oldPrefix = `${oldNorm}/`;
+    const affectedPaths = new Set<string>([oldNorm]);
+    for (const tab of this.openTabs) {
+      if (!tab.isScratch && tab.path && (tab.path === oldNorm || tab.path.startsWith(oldPrefix))) {
+        affectedPaths.add(tab.path);
+      }
+    }
+    for (const affectedPath of affectedPaths) {
+      await this.autoSave.flush(affectedPath);
+      this.autoSave.cancel(affectedPath);
+    }
 
     await this.provider.renameEntry(oldNorm, targetNorm);
 
     // Update any open tabs affected by file or directory rename
     const wsId = this.provider.id;
-    const oldPrefix = `${oldNorm}/`;
     this.openTabs = this.openTabs.map((tab) => {
       if (tab.isScratch || !tab.path) return tab;
       if (tab.path === oldNorm) {
@@ -852,6 +879,18 @@ export class WorkspaceManager {
     }
     this.simulationControlsByPath = nextControlsByPath;
 
+    const nextExpandedDirs = new Set<string>();
+    for (const dir of this.expandedDirs) {
+      if (dir === oldNorm) {
+        nextExpandedDirs.add(targetNorm);
+      } else if (dir.startsWith(oldPrefix)) {
+        nextExpandedDirs.add(`${targetNorm}/${dir.slice(oldPrefix.length)}`);
+      } else {
+        nextExpandedDirs.add(dir);
+      }
+    }
+    this.expandedDirs = nextExpandedDirs;
+
     await this.refreshTree();
     this.persistUiState();
   }
@@ -887,6 +926,12 @@ export class WorkspaceManager {
     }
     this.simulationControlsByPath = nextControlsByPath;
 
+    for (const dir of [...this.expandedDirs]) {
+      if (dir === norm || dir.startsWith(prefix)) {
+        this.expandedDirs.delete(dir);
+      }
+    }
+
     await this.refreshTree();
     this.persistUiState();
   }
@@ -916,27 +961,38 @@ export class WorkspaceManager {
     if (!provider || !active || active.isScratch || !active.path || active.tooLarge) return;
     if (active.saveState === 'saving' || active.conflict) return;
 
-    const stat = await provider.statFile(active.path);
-    if (!stat) return;
+    const activeId = active.id;
+    const activePath = active.path;
+
+    const stat = await provider.statFile(activePath);
+    if (!stat || this.provider !== provider) return;
     if (active.lastKnownMtime !== null && stat.lastModified === active.lastKnownMtime) {
       return;
     }
 
-    const diskRead = await provider.readFile(active.path);
-    if (diskRead.tooLarge) return;
-    if (diskRead.hash === active.lastKnownHash) {
+    const diskRead = await provider.readFile(activePath);
+    if (diskRead.tooLarge || this.provider !== provider) return;
+
+    const liveTab = this.openTabs.find(
+      (t) => t.id === activeId && !t.isScratch && t.path === activePath
+    );
+    if (!liveTab || liveTab.saveState === 'saving' || liveTab.conflict || liveTab.tooLarge) {
+      return;
+    }
+
+    if (diskRead.hash === liveTab.lastKnownHash) {
       // Metadata touched, content unchanged — update mtime silently
-      this.updateTabByPath(active.path, (t) => ({
+      this.updateTabByPath(activePath, (t) => ({
         ...t,
         lastKnownMtime: diskRead.stat.lastModified,
       }));
       return;
     }
 
-    const isClean = active.content === active.savedContent;
+    const isClean = liveTab.content === liveTab.savedContent;
     if (isClean) {
       // Safe silent reload from disk
-      this.updateTabByPath(active.path, (t) => ({
+      this.updateTabByPath(activePath, (t) => ({
         ...t,
         content: diskRead.content,
         savedContent: diskRead.content,
@@ -947,13 +1003,13 @@ export class WorkspaceManager {
       }));
       this.emitNotice({
         type: 'info',
-        message: `Reloaded "${active.title}" after external change on disk.`,
+        message: `Reloaded "${liveTab.title}" after external change on disk.`,
       });
     } else {
       // Local edits + external edits -> conflict!
       this.handleConflictDetected({
-        path: active.path,
-        localContent: active.content,
+        path: activePath,
+        localContent: liveTab.content,
         diskContent: diskRead.content,
         diskMtime: diskRead.stat.lastModified,
         detectedAt: Date.now(),
