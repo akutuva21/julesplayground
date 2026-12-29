@@ -487,3 +487,48 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
 - `npm run build:quick && npm run build:verify`: PASS (`110` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-27` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-29
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-29` stacked on `perf-ux/daily-opt-2026-12-28` (`d604e7a8`, PR `#1235`)
+- **Deduplication**: Avoided all files modified by open non-stack PRs `#1242`, `#1238`–`#1236`, `#1234`–`#1232`, `#1230`–`#1224`, `#1222`, `#1218`, `#1217`, and `#1215` (including `App.tsx`, `components/EditorPanel.tsx`, `components/ResultsChart.tsx`, `components/ShareModal.tsx`, `components/SimulationControls.tsx`, `components/tabs/{ABCSMC,Bifurcation,FIM,FluxAnalysis,NetworkAnalysis,PKPD,ParameterEstimation,ParameterScan,ProfileLikelihood,Rules,SobolSensitivity,TemporalAnalysis,TrajectoryExplorer,VersionHistory}Tab.tsx`, `services/visualization/{applyCytoscapeRuleOverlay,buildRuleOverlays,compactRuleBuilder,speciesGraphUtils}.ts`, `services/{bng3Loader,bnglWorker,parseBNGL}.ts`, `package.json`, `package-lock.json`).
+
+### Graph & Cartoon Tab Lazy-Loading Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-28`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Live Chromium non-Cytoscape JS transferred opening `Network → Contact Map` (5-round median) | 61,103 B | 25,217 B | **-35,886 B (-58.7%)** |
+| Live Chromium total JS transferred opening `Network → Contact Map` incl. Cytoscape + `fcose` (5-round median) | 650,991 B | 615,034 B | **-35,957 B (-5.5%)** |
+| `ContactMapTab-*.js` chunk (raw / gzip, Vite build) | 31.14 kB / 9.95 kB | 25.06 kB / 7.91 kB | **-6.08 kB (-19.5% raw) / -2.04 kB (-20.5% gzip)** |
+| Live Chromium total JS transferred opening `Network → Regulatory` incl. `cytoscape-dagre` (5-round median) | 68,026 B | 60,064 B | **-7,962 B (-11.7%)** |
+| `RegulatoryTab-*.js` chunk (raw / gzip, Vite build) | 22.21 kB / 7.69 kB | 14.25 kB / 4.60 kB | **-7.96 kB (-35.8% raw) / -3.09 kB (-40.2% gzip)** |
+| Live Chromium direct-open JS transferred opening `Analysis → Rule Cartoons` (total / tab-only, 5-round median) | 76,416 B / 51,684 B | 71,398 B / 46,737 B | **-5,018 B (-6.6%) / -4,947 B (-9.6%)** |
+| `CartoonTab-*.js` chunk (raw / gzip, Vite build) | 14.89 kB / 4.35 kB | 9.95 kB / 3.37 kB | **-4.94 kB (-33.2% raw) / -0.98 kB (-22.5% gzip)** |
+| Cold-load `DOMContentLoaded` / interactive (5-round interleaved median) | 44.82 ms / 26.80 ms | 45.19 ms / 27.05 ms | **+0.37 ms / +0.25 ms (parity)** |
+
+#### Changes
+1. **Lazy-load fallback graph builders, overlays, and GraphML exporters (`components/tabs/ContactMapTab.tsx`, `components/ContactMapViewer.tsx`, `components/tabs/RegulatoryTab.tsx`, `components/ARGraphViewer.tsx`, `components/InfluenceGraphViewer.tsx`)**:
+   - Dynamically imported `contactMapBuilder`, `buildRuleOverlays`, `dynamicContactMap`, and `ruleIdentity` in `ContactMapTab` only when BNG3 fallback, Rule Overlay selection, or Dynamic mode is actually needed — keeping `SpeciesGraph` (`17.09 kB`), `SpeciesGraphParser` (`5.66 kB`), `speciesGraphUtils` (`3.98 kB`), and `buildRuleOverlays` (`2.96 kB`) off the initial Contact Map load path.
+   - Dynamically imported `applyCytoscapeRuleOverlay` and `applyCytoscapeDynamicOverlay` inside `ContactMapViewer` only when a rule overlay or dynamic snapshot is activated, and switched `escapeXml` imports in `ContactMapViewer` and `InfluenceGraphViewer` from `services/historical` to `services/bngl/xmlUtils`.
+   - Dynamically imported `arGraphBuilder` + `ruleIdentity` in `RegulatoryTab` only on fallback when BNG3 is unavailable/empty, and dynamically imported `arGraphExporter` in `ARGraphViewer` only when clicking `yED` export.
+2. **Lazy-load Compact Rules panel and defer `buildCompactRule` (`components/CompactRulesPanel.tsx`, `components/tabs/CartoonTab.tsx`, `tests/ui/CartoonTabPerf.spec.tsx`)**:
+   - Extracted `CompactRulesPanel` behind `React.lazy` + `Suspense` with controlled sub-tab state in `CartoonTab` so neither `CompactRuleVisualization` nor `buildCompactRule` downloads or runs until the user switches to the `Compact Rules` sub-tab.
+
+### Playwright UX, Contrast & Live Dark-Mode Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` interactive views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[serious] color-contrast` (`2.47:1`) on `CompactRuleVisualization` operation badges (`bg-emerald-500`, `bg-rose-500`, `bg-sky-500`, `bg-violet-500` with `#ffffff` text) | 2 axe violations per rule card (`light` & `dark`) | **0** | Upgraded operation badges to WCAG AA `>= 6:1` `bg-emerald-700`, `bg-rose-700`, `bg-sky-700`, `bg-violet-700` (with `text-white`) and raised muted metadata labels to `text-slate-600 dark:text-slate-300` (`components/CompactRuleVisualization.tsx`). |
+| `[serious] color-contrast` (`4.36:1`) on `DesignerPanelContent` invalid Logic Parser error cards (`text-red-600` on `bg-red-50`) & `opacity-70` sentence-type headers | 1 axe violation (`light 1280x720`) | **0** | Upgraded invalid error text to `text-red-700 dark:text-red-300` (`>= 6.2:1`) and replaced `opacity-70` with explicit `text-slate-700 dark:text-slate-200` (`components/DesignerPanelContent.tsx`). |
+| Stale `ARGraphViewer` Cytoscape canvas & legend on live light ↔ dark toggle, low-contrast legend arrow badges (`2.32:1` `#fff` on `#AAAAAA` light / `2.56:1` `#fff` on `#94a3b8` dark), and uncancelled post-layout timers | Stale dark canvas + 2 low-contrast arrow swatches | **0** | Extracted `getARGraphStyles(isDark)`, added `MutationObserver` on `documentElement` class to restyle Cytoscape in place on live toggle, replaced inline legend arrow colors with WCAG AA `bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-900` / `bg-slate-600 text-white`, and tracked/cleared all `requestAnimationFrame`/`setTimeout` handles on unmount (`components/ARGraphViewer.tsx`). |
+| Post-fix live Playwright + axe + dark-SVG + live theme toggle matrix (`light` & `dark` × `1440x900` & `1280x720`) | 3 reproduced UX/a11y defects | **0 violations / 0 dark-SVG failures / 0 console errors / 0 overflow** | Verified live across Time Courses, Contact Map + Rule Overlay, Regulatory + live light/dark toggle, Designer with invalid sentence, CheatsheetModal, and rich multi-rule Rule Cartoons & Compact Rules. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 15 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 121`, `types: 144 -> 138`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`132/132` files, `1182/1182` tests, including `tests/ui/ContactMapTabPerf.spec.tsx`, `tests/ui/CartoonTabPerf.spec.tsx`, `tests/ui/GraphViewerAccessibility.spec.tsx`, `tests/ui/PerfUxAccessibility.spec.tsx`, `tests/ARGraphViewer.spec.tsx`, `tests/regulatoryTab.ui.spec.tsx`) + `tests/regulatoryTab.spec.tsx` (`1/1`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.7s`)
+- `npm run build:quick && npm run build:verify`: PASS (`117` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-28` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
