@@ -10,7 +10,7 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
 import { checkBounds } from '../../services/analysis/fitDiagnostics';
-import { observationMatrix, parseExperimentalData } from '../../src/services/data/experimentalData';
+import { matchMeasurements, observationMatrix, parseExperimentalData } from '../../src/services/data/experimentalData';
 import {
   BarChart,
   Bar,
@@ -206,8 +206,9 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   }, [dataInput]);
 
   const observableNames = useMemo(() => (model ? model.observables.map(o => o.name) : []), [model]);
-  const dataObsNames = useMemo(() => (parsedData.length > 0 ? Object.keys(parsedData[0].values) : []), [parsedData]);
-  const sharedObsNames = useMemo(() => dataObsNames.filter(n => observableNames.includes(n)), [dataObsNames, observableNames]);
+  const { names: sharedObsNames, excluded, measurements } = useMemo(
+    () => matchMeasurements(parsedData, observableNames), [parsedData, observableNames],
+  );
 
   const canRun =
     configValidation.isValid &&
@@ -273,10 +274,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         analysisOptions: {
           parameter_names: activePriors.map((p) => p.name),
           observable_names: sharedObsNames,
-          time_points: parsedData.map((d) => d.time),
+          time_points: measurements.map((d) => d.time),
           lower_bounds: activePriors.map((p) => p.min),
           upper_bounds: activePriors.map((p) => p.max),
-          observed_values: observationMatrix(parsedData, sharedObsNames),
+          observed_values: observationMatrix(measurements, sharedObsNames),
           distance: 'rmse',
           num_particles: Math.max(10, nParticles),
           max_populations: Math.max(1, nPopulations),
@@ -302,7 +303,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         settings: { particles: nParticles, maxPopulations: nPopulations, activePriors, observableNames: sharedObsNames },
       });
       setCompletedModelSource(bnglText || source);
-      setCompletedExperimentalData(parsedData);
+      setCompletedExperimentalData(measurements);
     } catch (err: any) {
       if (runGenerationRef.current === runId && !abortController.signal.aborted && err?.name !== 'AbortError') {
         setError(err?.message || "Bayesian inference failed");
@@ -656,6 +657,11 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             disabled={isRunning}
             aria-label="Experimental data editor"
           />
+          {sharedObsNames.length > 0 && excluded.length > 0 && (
+            <p role="alert" className="text-xs text-amber-800 dark:text-amber-300">
+              Unmatched observables excluded from analysis and export: {excluded.join(', ')}.
+            </p>
+          )}
           <div className="flex items-center justify-between text-[10px]">
             <span className="text-slate-500 dark:text-slate-400">Observables: {observableNames.join(', ')}</span>
             {dataError ? (

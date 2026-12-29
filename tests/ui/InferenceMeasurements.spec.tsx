@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { BNGLModel } from '../../types';
 import type { ResultsExportDescriptor } from '../../services/resultsExport';
 import { ProfileLikelihoodTab } from '../../components/tabs/ProfileLikelihoodTab';
+import { ABCSMCTab } from '../../components/tabs/ABCSMCTab';
 
 const { analyze, profile, simulate } = vi.hoisted(() => ({
   analyze: vi.fn(), profile: vi.fn(), simulate: vi.fn(),
@@ -69,4 +70,13 @@ it('uses the baseline fit columns for profiling and export and identifies exclud
   expect(profile.mock.calls[0][0].experimentalData).toEqual([
     { time: 0, values: { A: 100 } }, { time: 1, values: { A: 75 } },
   ]);
+});
+
+it('names ignored ABC columns and exports only the measurements submitted to BNG3', async () => {
+  analyze.mockResolvedValue({ result: { numParticles: 10, totalEvaluations: 20, posteriorMean: [1] } });
+  render(<ABCSMCTab model={model} bnglText="binding" />);
+  edit(csv);
+  click(/Start Inference/);
+  await checkMeasurements();
+  expect(screen.getByText(/excluded.*Typo/i)).toBeTruthy();
 });
