@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import type { AtomRuleGraph } from '../types/visualization';
-import { exportArGraphToGraphML } from '../services/visualization/arGraphExporter';
 import { ensureCytoscapeLayout, markCytoscapeLayoutRegistered } from '../services/visualization/cytoscapeLayouts';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
@@ -111,6 +110,100 @@ interface ARGraphViewerProps {
   forceFitTrigger?: any;
 }
 
+interface ARGraphThemeColors {
+  edgeColor: string;
+  textColor: string;
+  contextEdgeColor: string;
+}
+
+function getARGraphThemeColors(isDark: boolean): ARGraphThemeColors {
+  return {
+    edgeColor: isDark ? '#cbd5e1' : '#0f172a',
+    textColor: isDark ? '#ffffff' : '#0f172a',
+    contextEdgeColor: isDark ? '#94a3b8' : '#64748b',
+  };
+}
+
+export function getARGraphStyles(isDark: boolean): cytoscape.StylesheetStyle[] {
+  const colors = getARGraphThemeColors(isDark);
+  return [
+    {
+      selector: 'node',
+      style: {
+        'text-halign': 'center',
+        'text-valign': 'center', // Center labels inside nodes
+        'font-size': '14px',
+        color: colors.textColor,
+        'text-wrap': 'none', // DO NOT WRAP OR CLIP
+        'text-max-width': '10000px', // Prevent internal Cytoscape word-wrap checks from truncating width measurements at punctuation like dots
+        padding: '10px',
+      },
+    },
+    {
+      selector: 'node[type = "rule"]',
+      style: {
+        shape: 'ellipse',
+        width: ((ele: { data: (key: string) => unknown }) =>
+          Math.max(String(ele.data('label') ?? '').length * 8.5 + 24, 40)) as unknown as number,
+        height: 35,
+        padding: '4px',
+        label: 'data(label)',
+        'background-color': isDark ? '#581c87' : '#CC99FF',
+        'border-color': isDark ? '#94a3b8' : '#999999',
+        'border-width': 1,
+      },
+    },
+    {
+      selector: 'node[type = "atom"]',
+      style: {
+        shape: 'round-rectangle',
+        width: ((ele: { data: (key: string) => unknown }) =>
+          Math.max(String(ele.data('label') ?? '').length * 8.5 + 24, 40)) as unknown as number,
+        height: 30,
+        padding: '4px',
+        label: 'data(label)',
+        'background-color': isDark ? '#78350f' : '#FFE9C7',
+        'border-color': isDark ? '#94a3b8' : '#999999',
+        'border-width': 1,
+      },
+    },
+    {
+      selector: 'edge',
+      style: {
+        width: 1,
+        'curve-style': 'bezier',
+        'target-arrow-shape': 'triangle',
+        'arrow-scale': 1.2,
+        'font-size': '9px',
+        'line-color': colors.edgeColor,
+        'target-arrow-color': colors.edgeColor,
+      },
+    },
+    {
+      selector: 'edge[edgeType = "modifies"]',
+      style: {
+        'line-color': colors.contextEdgeColor,
+        'target-arrow-color': colors.contextEdgeColor,
+      },
+    },
+    {
+      selector: 'node.highlighted',
+      style: {
+        'border-color': isDark ? '#e2e8f0' : '#0f172a',
+        'border-width': 3,
+      },
+    },
+    {
+      selector: 'edge.highlighted',
+      style: {
+        'line-color': isDark ? '#e2e8f0' : '#0f172a',
+        'target-arrow-color': isDark ? '#e2e8f0' : '#0f172a',
+        width: 2,
+      },
+    },
+  ];
+}
+
 export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
   arGraph,
   selectedRuleId,
@@ -126,22 +219,25 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
   const cyRef = useRef<cytoscape.Core | null>(null);
   const onSelectRuleRef = useRef(onSelectRule);
   const onSelectAtomRef = useRef(onSelectAtom);
+  const [isDark, setIsDark] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
+  );
+  const isDarkRef = useRef(isDark);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setIsDark(root.classList.contains('dark'));
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     onSelectRuleRef.current = onSelectRule;
     onSelectAtomRef.current = onSelectAtom;
   }, [onSelectRule, onSelectAtom]);
-
-  const isDark = document.documentElement.classList.contains('dark');
-
-  const getThemeColors = () => {
-    return {
-      edgeColor: isDark ? '#94a3b8' : '#000000',
-      textColor: isDark ? '#ffffff' : '#000000',
-      contextEdgeColor: isDark ? '#64748b' : '#AAAAAA',
-    };
-  };
-
-  const colors = getThemeColors(); // Added here for use in render
 
   useEffect(() => {
     if (forceFitTrigger !== undefined) {
@@ -151,8 +247,6 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
-
-    const colors = getThemeColors();
 
     const elements = [
       ...arGraph.nodes.map((node) => ({
@@ -179,84 +273,13 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
     const cy = cytoscape({
       container: containerRef.current,
       elements,
-      style: [
-        {
-          selector: 'node',
-          style: {
-            'text-halign': 'center',
-            'text-valign': 'center', // Center labels inside nodes
-            'font-size': '14px',
-            color: colors.textColor,
-            'text-wrap': 'none', // DO NOT WRAP OR CLIP
-            'text-max-width': '10000px', // Prevent internal Cytoscape word-wrap checks from truncating width measurements at punctuation like dots
-            padding: '10px',
-          },
-        },
-        {
-          selector: 'node[type = "rule"]',
-          style: {
-            shape: 'ellipse',
-            width: ((ele: any) => Math.max((ele.data('label') || '').length * 8.5 + 24, 40)) as any,
-            height: 35,
-            padding: '4px',
-            label: 'data(label)',
-            'background-color': isDark ? '#581c87' : '#CC99FF',
-            'border-color': isDark ? '#64748b' : '#999999',
-            'border-width': 1,
-          },
-        },
-        {
-          selector: 'node[type = "atom"]',
-          style: {
-            shape: 'round-rectangle',
-            width: ((ele: any) => Math.max((ele.data('label') || '').length * 8.5 + 24, 40)) as any,
-            height: 30,
-            padding: '4px',
-            label: 'data(label)',
-            'background-color': isDark ? '#78350f' : '#FFE9C7',
-            'border-color': isDark ? '#64748b' : '#999999',
-            'border-width': 1,
-          },
-        },
-        {
-          selector: 'edge',
-          style: {
-            width: 1,
-            'curve-style': 'bezier',
-            'target-arrow-shape': 'triangle',
-            'arrow-scale': 1.2,
-            'font-size': '9px',
-            'line-color': colors.edgeColor,
-            'target-arrow-color': colors.edgeColor,
-          },
-        },
-        {
-          selector: 'edge[edgeType = "modifies"]',
-          style: {
-            'line-color': colors.contextEdgeColor,
-            'target-arrow-color': colors.contextEdgeColor,
-          },
-        },
-        {
-          selector: 'node.highlighted',
-          style: {
-            'border-color': isDark ? '#cbd5e1' : '#000000',
-            'border-width': 3,
-          },
-        },
-        {
-          selector: 'edge.highlighted',
-          style: {
-            'line-color': isDark ? '#cbd5e1' : '#000000',
-            'target-arrow-color': isDark ? '#cbd5e1' : '#000000',
-            'width': 2,
-          },
-        },
-      ],
+      style: getARGraphStyles(isDarkRef.current),
       layout: { name: 'preset' },
     });
 
     let cancelled = false;
+    let rafId: number | null = null;
+    const timerIds: Array<ReturnType<typeof setTimeout>> = [];
     cy.ready(() => {
       // Execute default hierarchical (dagre) layout synchronously once Cytoscape is attached.
       const initialLayout = cy.layout({ ...LAYOUT_CONFIGS.hierarchical, animate: false });
@@ -264,21 +287,22 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
         if (cancelled || cy.destroyed?.()) return;
         // Guarantee fit across React rendering paints and container resizing
         const forceViewport = () => {
+          if (cancelled || cy.destroyed?.()) return;
           cyRef.current?.resize();
           cyRef.current?.fit(undefined, 30);
         };
 
-        requestAnimationFrame(() => {
+        rafId = requestAnimationFrame(() => {
+          if (cancelled) return;
           forceViewport();
-          setTimeout(forceViewport, 50);
-          setTimeout(forceViewport, 150);
-          setTimeout(forceViewport, 300);
-          // Wait for 300ms layout-settling tick to fade canvas in, hiding layout pop
-          setTimeout(() => {
+          timerIds.push(setTimeout(forceViewport, 50));
+          timerIds.push(setTimeout(forceViewport, 150));
+          timerIds.push(setTimeout(forceViewport, 300));
+          timerIds.push(setTimeout(() => {
             if (cancelled) return;
             setLayoutDone(true);
             setIsLayoutRunning(false);
-          }, 50);
+          }, 50));
         });
       });
       initialLayout.run();
@@ -307,12 +331,22 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
 
     return () => {
       cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      for (const timerId of timerIds) clearTimeout(timerId);
       ro.disconnect();
       cy.off('tap');
       cyRef.current?.destroy();
       cyRef.current = null;
     };
   }, [arGraph]);
+
+  useEffect(() => {
+    if (isDarkRef.current === isDark) return;
+    isDarkRef.current = isDark;
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed?.()) return;
+    cy.style?.(getARGraphStyles(isDark))?.update();
+  }, [isDark]);
 
   // Selected state effect
   useEffect(() => {
@@ -391,11 +425,13 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
             setTimeout(() => URL.revokeObjectURL(url), 0);
           }} className="text-xs h-6 px-2">PNG</Button>
           <Button variant="subtle" onClick={() => {
-             const graphml = exportArGraphToGraphML(arGraph);
-             const blob = new Blob([graphml], { type: 'application/xml;charset=utf-8' });
-             const url = URL.createObjectURL(blob);
-             const a = document.createElement('a'); a.href = url; a.download = 'regulatory_graph.graphml'; a.click();
-             setTimeout(() => URL.revokeObjectURL(url), 0);
+            void import('../services/visualization/arGraphExporter').then(({ exportArGraphToGraphML }) => {
+              const graphml = exportArGraphToGraphML(arGraph);
+              const blob = new Blob([graphml], { type: 'application/xml;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a'); a.href = url; a.download = 'regulatory_graph.graphml'; a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 0);
+            });
           }} className="text-xs h-6 px-2" title="Export for yED Graph Editor">yED</Button>
         </div>
       </div>
@@ -410,7 +446,7 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
         <div ref={containerRef} className={`h-full w-full rounded-lg transition-opacity duration-300 ${layoutDone ? 'opacity-100' : 'opacity-0'}`} />
       </div>
 
-      <div className="flex items-center gap-4 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
+      <div className="flex items-center gap-4 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700">
         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</div>
         <div className="flex items-center gap-4 text-xs flex-wrap">
            <div className="flex items-center gap-2">
@@ -422,11 +458,11 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
              <span className="text-slate-700 dark:text-slate-300">AtomicPattern</span>
            </div>
           <div className="flex items-center gap-2">
-            <span className="px-1 rounded" style={{ background: colors.edgeColor, color: '#fff' }}>→</span>
+            <span aria-hidden="true" className="px-1.5 rounded bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-900 font-semibold">→</span>
             <span className="text-slate-700 dark:text-slate-300">Interaction</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="px-1 rounded" style={{ background: colors.contextEdgeColor, color: '#fff' }}>→</span>
+            <span aria-hidden="true" className="px-1.5 rounded bg-slate-600 text-white font-semibold">→</span>
             <span className="text-slate-700 dark:text-slate-300">Context</span>
           </div>
         </div>

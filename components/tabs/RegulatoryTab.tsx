@@ -3,8 +3,6 @@ import { BNGLModel } from '../../types';
 import type { AtomRuleGraph } from '../../types/visualization';
 import { ARGraphViewer } from '../ARGraphViewer';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
-import { buildAtomRuleGraph } from '../../services/visualization/arGraphBuilder';
-import { getRuleId, getRuleLabel } from '../../services/ruleIdentity';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
@@ -90,22 +88,41 @@ export const RegulatoryTab: React.FC<RegulatoryTabProps> = ({ model, selectedRul
   const bng3RegGraph = bng3ResolvedForModel ? bng3State!.arGraph : null;
   const bng3Error = bng3ResolvedForModel ? bng3State!.error : null;
 
-  const localArGraph = useMemo<AtomRuleGraph>(() => {
-    if (!model || isBng3Pending || bng3RegGraph) {
-      return { nodes: [], edges: [] };
-    }
-    const reactionRules = model.reactionRules ?? [];
-    return buildAtomRuleGraph(reactionRules, {
-      getRuleId,
-      getRuleLabel,
-      observables: model.observables.map(o => ({ name: o.name, pattern: o.pattern })),
-      functions: model.functions?.map(f => ({ name: f.name, expression: f.expression })),
-      includeRateLawDeps: false,  // we don't show parameters like ka/kd in regulatory view
-      atomization: 'bng2',        // strict BNG2 atomic-pattern parity
-    });
-  }, [model, isBng3Pending, bng3RegGraph]);
+  const needsLocalFallback = Boolean(model) && (model?.reactionRules?.length ?? 0) > 0 && !isBng3Pending && !bng3RegGraph;
+  const [localState, setLocalState] = useState<{
+    model: BNGLModel;
+    arGraph: AtomRuleGraph;
+  } | null>(null);
 
-  const arGraph = bng3RegGraph ?? localArGraph;
+  useEffect(() => {
+    if (!needsLocalFallback || !model) {
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      import('../../services/visualization/arGraphBuilder'),
+      import('../../services/ruleIdentity'),
+    ]).then(([{ buildAtomRuleGraph }, { getRuleId, getRuleLabel }]) => {
+      if (cancelled) return;
+      const reactionRules = model.reactionRules ?? [];
+      const built = buildAtomRuleGraph(reactionRules, {
+        getRuleId,
+        getRuleLabel,
+        observables: model.observables.map(o => ({ name: o.name, pattern: o.pattern })),
+        functions: model.functions?.map(f => ({ name: f.name, expression: f.expression })),
+        includeRateLawDeps: false,  // we don't show parameters like ka/kd in regulatory view
+        atomization: 'bng2',        // strict BNG2 atomic-pattern parity
+      });
+      setLocalState({ model, arGraph: built });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsLocalFallback, model]);
+
+  const localResolvedForModel = Boolean(localState && localState.model === model);
+  const isGraphPending = isBng3Pending || (needsLocalFallback && !localResolvedForModel);
+  const arGraph: AtomRuleGraph = bng3RegGraph ?? (localResolvedForModel ? localState!.arGraph : { nodes: [], edges: [] });
 
   if (!model) {
     return <div className="text-slate-500 dark:text-slate-400">Parse a model to inspect regulatory structure.</div>;
@@ -122,7 +139,7 @@ export const RegulatoryTab: React.FC<RegulatoryTabProps> = ({ model, selectedRul
           BNG3 regulatory graph failed: {bng3Error}
         </div>
       )}
-      {isBng3Pending ? (
+      {isGraphPending ? (
         <div className="flex h-full flex-col items-center justify-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg min-h-[500px]">
           <LoadingSpinner className="w-8 h-8 text-[#0ea5e9]" />
           <span className="mt-3 text-sm font-medium text-slate-600 dark:text-slate-300">Computing Regulatory Graph...</span>

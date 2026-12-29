@@ -1,12 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { BNGLModel } from '../../types';
 import { RuleCartoon } from '../RuleCartoon';
-import { CompactRuleVisualization } from '../CompactRuleVisualization';
 import { parseRuleForVisualization } from '../../services/visualization/ruleParser';
-import { buildCompactRule } from '../../services/visualization/compactRuleBuilder';
 import { classifyRuleChanges } from '../../services/ruleAnalysis/ruleChangeClassifier';
 import type { RuleChangeSummary } from '../../services/ruleAnalysis/ruleChangeTypes';
 import { Tabs, TabList, Tab, TabPanels, TabPanel } from '../ui/Tabs';
+
+const CompactRulesPanel = lazy(() =>
+  import('../CompactRulesPanel').then((module) => ({ default: module.CompactRulesPanel })),
+);
 
 interface CartoonTabProps {
   model: BNGLModel | null;
@@ -15,6 +17,8 @@ interface CartoonTabProps {
 }
 
 export const CartoonTab: React.FC<CartoonTabProps> = ({ model, selectedRuleId, onSelectRule }) => {
+  const [activeSubTab, setActiveSubTab] = useState(0);
+
   const ruleDescriptors = useMemo(() => {
     if (!model) {
       return [];
@@ -33,8 +37,8 @@ export const CartoonTab: React.FC<CartoonTabProps> = ({ model, selectedRuleId, o
       return {
         id: ruleId,
         displayName,
+        rule,
         visualization: parseRuleForVisualization(rule, index),
-        compact: buildCompactRule(rule, displayName),
         classification,
       };
     });
@@ -49,7 +53,7 @@ export const CartoonTab: React.FC<CartoonTabProps> = ({ model, selectedRuleId, o
   }
 
   return (
-    <Tabs>
+    <Tabs activeIndex={activeSubTab} onActiveIndexChange={setActiveSubTab}>
       <TabList>
         <Tab>Rule Cartoons</Tab>
         <Tab>Compact Rules</Tab>
@@ -81,19 +85,13 @@ export const CartoonTab: React.FC<CartoonTabProps> = ({ model, selectedRuleId, o
           </div>
         </TabPanel>
         <TabPanel>
-          <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-2">
-            {ruleDescriptors.map((rule) => (
-              <CompactRuleVisualization
-                key={rule.id}
-                rule={rule.compact}
-                ruleId={rule.id}
-                displayName={rule.displayName}
-                isSelected={rule.id === selectedRuleId}
-                onSelect={onSelectRule}
-                classification={rule.classification}
-              />
-            ))}
-          </div>
+          <Suspense fallback={<div className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading compact rules…</div>}>
+            <CompactRulesPanel
+              rules={ruleDescriptors}
+              selectedRuleId={selectedRuleId}
+              onSelectRule={onSelectRule}
+            />
+          </Suspense>
         </TabPanel>
       </TabPanels>
     </Tabs>

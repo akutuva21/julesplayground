@@ -568,9 +568,9 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
                             : 'border-green-500 bg-green-50 dark:bg-green-900/20'
                         }`}
                       >
-                        <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider opacity-70">{sentence.type}</div>
+                        <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">{sentence.type}</div>
                         {sentence.type === 'INVALID' ? (
-                          <div className="font-medium text-red-600 dark:text-red-400">{sentence.error?.message || 'Syntax Error'}</div>
+                          <div className="font-medium text-red-700 dark:text-red-300">{sentence.error?.message || 'Syntax Error'}</div>
                         ) : (
                           <div className="truncate font-medium text-slate-700 dark:text-slate-200" title={sentence.text}>
                             {sentence.text}
