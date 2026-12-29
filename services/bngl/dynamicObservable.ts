@@ -22,16 +22,63 @@ export interface ComputedObservableResult {
   matchingSpeciesCount: number;
 }
 
+const MATH_FUNCS = new Set([
+  'exp', 'ln', 'log', 'log10', 'log2', 'sqrt', 'abs',
+  'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
+  'min', 'max', 'floor', 'ceil', 'round', 'pow', 'if',
+]);
+
+interface ScannedToken {
+  text: string;
+  index: number;
+  isNumber: boolean;
+  isMathFunc: boolean;
+}
+
+const NUMBER_AT_START = /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?/;
+const MATH_FUNC_CALL_AT_START = /^([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()/;
+const BNGL_PATTERN_AT_START =
+  /^(?:@[A-Za-z0-9_]+::?)?(?:[A-Za-z_][A-Za-z0-9_]*|\*(?=[(.@]))(?:\([^)]*\))?(?:![+?])?(?:@[A-Za-z0-9_]+)?(?:\s*\.\s*(?:[A-Za-z_][A-Za-z0-9_]*|\*)(?:\([^)]*\))?(?:![+?])?(?:@[A-Za-z0-9_]+)?)*/;
+
 /**
- * Robust regex for identifying potential BNGL patterns and parameters in an expression.
- * This regex is designed to avoid capturing standalone mathematical operators like '*' as molecules.
- * - Captures identifiers starting with letters or underscores.
- * - Allows molecule wildcards '*' ONLY IF followed by '(', '.', or '@' (to distinguish from multiplication).
- * - Allows prefix compartment notation '@' followed by identifier and optional ':' or '::'.
- * - Captures complex dot-separated patterns whole.
- * - Captures scientific notation numbers.
+ * Scan numeric literals, math function identifiers, and BNGL patterns in an
+ * expression without allowing math function calls (e.g. `log(A(b~p))`,
+ * `exp(-kd * time)`) to consume their argument lists as molecule components,
+ * and without absorbing adjacent binary `+`, `-`, or `*` operators.
  */
-const TOKEN_CANDIDATE_REGEX = /(?:@[A-Za-z0-9_]+(?::|::))?(?:[A-Za-z_][A-Za-z0-9_*]*|\*(?=\()|\*(?=\.)|\*(?=@))(?:\([^)]*\))?(?:@[A-Za-z0-9_]+)?(?:\s*\.\s*[A-Za-z_*][A-Za-z0-9_*]*(?:\([^)]*\))?(?:@[A-Za-z0-9_]+)?)*|[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?/g;
+function scanExpressionTokens(expression: string): ScannedToken[] {
+  const tokens: ScannedToken[] = [];
+  let i = 0;
+
+  while (i < expression.length) {
+    const rest = expression.slice(i);
+
+    const numMatch = NUMBER_AT_START.exec(rest);
+    if (numMatch) {
+      tokens.push({ text: numMatch[0], index: i, isNumber: true, isMathFunc: false });
+      i += numMatch[0].length;
+      continue;
+    }
+
+    const funcMatch = MATH_FUNC_CALL_AT_START.exec(rest);
+    if (funcMatch && MATH_FUNCS.has(funcMatch[1].toLowerCase())) {
+      tokens.push({ text: funcMatch[1], index: i, isNumber: false, isMathFunc: true });
+      i += funcMatch[1].length;
+      continue;
+    }
+
+    const patMatch = BNGL_PATTERN_AT_START.exec(rest);
+    if (patMatch && patMatch[0].length > 0) {
+      tokens.push({ text: patMatch[0], index: i, isNumber: false, isMathFunc: false });
+      i += patMatch[0].length;
+      continue;
+    }
+
+    i++;
+  }
+
+  return tokens;
+}
 
 /**
  * Parse and validate a BNGL observable pattern
@@ -131,20 +178,11 @@ export function computeDynamicObservable(
     values?: number[];
   }
 
-  const hits: TokenHit[] = [];
-  let match;
-  // Reset regex index for safety
-  TOKEN_CANDIDATE_REGEX.lastIndex = 0;
-  while ((match = TOKEN_CANDIDATE_REGEX.exec(expression)) !== null) {
-    const text = match[0].trim();
-    // Only keep hits that are not numbers (parameters or BNGL patterns)
-    if (text && isNaN(Number(text))) {
-      hits.push({ text: match[0], index: match.index });
-    }
-  }
+  const hits: TokenHit[] = scanExpressionTokens(expression)
+    .filter((tok) => !tok.isNumber && !tok.isMathFunc)
+    .map((tok) => ({ text: tok.text, index: tok.index }));
 
   const speciesGraphCache = new Map<string, SpeciesGraph>();
-  const mathFuncs = new Set(['exp', 'log', 'log10', 'sqrt', 'abs', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'min', 'max', 'floor', 'ceil']);
   const uniqueTokenValues = new Map<string, number[]>();
 
   for (const hit of hits) {
@@ -155,10 +193,12 @@ export function computeDynamicObservable(
     }
 
     if (parameters.has(token)) continue;
-    if (mathFuncs.has(token.toLowerCase())) continue;
 
-    if (results.headers && results.headers.includes(token)) {
-      const values = results.data.map(p => (p[token] as number) || 0);
+    if (
+      (results.headers && results.headers.includes(token)) ||
+      (token === 'time' && results.data.length > 0 && Object.prototype.hasOwnProperty.call(results.data[0], 'time'))
+    ) {
+      const values = results.data.map(p => (p[token] as number) ?? 0);
       uniqueTokenValues.set(token, values);
       hit.values = values;
       continue;
@@ -218,37 +258,53 @@ export function validateObservablePattern(pattern: string): string | null {
   if (!pattern || !pattern.trim()) return 'Expression cannot be empty';
 
   try {
-    let lastIndex = 0;
-    let match;
-    const mathFuncs = new Set(['exp', 'log', 'log10', 'sqrt', 'abs', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'min', 'max', 'floor', 'ceil']);
+    // Check overall parenthesis balance across the entire expression
+    let parenDepth = 0;
+    for (let i = 0; i < pattern.length; i++) {
+      if (pattern[i] === '(') parenDepth++;
+      else if (pattern[i] === ')') {
+        parenDepth--;
+        if (parenDepth < 0) {
+          return `Unmatched closing parenthesis at position ${i + 1}`;
+        }
+      }
+    }
+    if (parenDepth > 0) {
+      return 'Unmatched opening parenthesis in expression';
+    }
 
-    // Pre-check for basic syntax errors before tokenizing
-    if (/[().!~@*]/.test(pattern) && !/[+\-*/^]/.test(pattern)) {
+    // Pre-check for basic syntax errors on standalone BNGL patterns (excluding math function calls)
+    if (
+      /[().!~@*]/.test(pattern) &&
+      !/[+\-*/^,]/.test(pattern) &&
+      !MATH_FUNC_CALL_AT_START.test(pattern.trim())
+    ) {
       const parenCheck = BNGLParser.validatePattern(pattern);
       if (parenCheck && (parenCheck.includes('parenthesis') || parenCheck.includes('molecule name'))) {
         return parenCheck;
       }
     }
 
-    TOKEN_CANDIDATE_REGEX.lastIndex = 0;
-    while ((match = TOKEN_CANDIDATE_REGEX.exec(pattern)) !== null) {
+    let lastIndex = 0;
+    const tokens = scanExpressionTokens(pattern);
+    for (const tok of tokens) {
       // Check for undiscovered characters between matches (must be math operators or spaces)
-      if (lastIndex !== match.index) {
-        const skipped = pattern.slice(lastIndex, match.index);
+      if (lastIndex !== tok.index) {
+        const skipped = pattern.slice(lastIndex, tok.index);
         if (skipped && !/^[+\-*/^(),\s]+$/.test(skipped)) {
           return `Invalid syntax: unexpected characters "${skipped.trim()}" between components`;
         }
       } else if (lastIndex !== 0) {
         // If perfectly adjacent (e.g. "1A"), this is likely a syntax error in an expression
-        // unless it's a known identifier the regex should have matched whole.
-        return `Invalid syntax: tokens '${pattern.slice(lastIndex - 1, lastIndex)}' and '${match[0][0]}' are adjacent without an operator`;
+        // unless it's a known identifier the scanner should have matched whole.
+        return `Invalid syntax: tokens '${pattern.slice(lastIndex - 1, lastIndex)}' and '${tok.text[0]}' are adjacent without an operator`;
       }
-      lastIndex = match.index + match[0].length;
+      lastIndex = tok.index + tok.text.length;
 
-      const token = match[0].trim();
+      const token = tok.text.trim();
       if (!token) continue;
 
-      if (!isNaN(Number(token))) {
+      if (tok.isNumber) {
         // If the entire expression is just a number, check if BNGL considers it a valid pattern
         // (usually it doesn't). This helps satisfy tests that expect patterns to be non-numeric.
         if (pattern.trim() === token) {
@@ -257,7 +313,7 @@ export function validateObservablePattern(pattern: string): string | null {
         }
         continue;
       }
-      if (mathFuncs.has(token.toLowerCase())) continue;
+      if (tok.isMathFunc) continue;
 
       // Every non-numeric, non-math-func token should be a valid BNGL pattern or identifier
       const error = BNGLParser.validatePattern(token);
