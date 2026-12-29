@@ -53,9 +53,11 @@ export interface RecordVersionOptions {
 
 interface ParsedSection {
     parameters: Map<string, string>;
+    compartments: Map<string, string>;
     moleculeTypes: Map<string, string>;
     species: Map<string, string>;
     observables: Map<string, string>;
+    functions: Map<string, string>;
     rules: Map<string, string>;
 }
 
@@ -78,7 +80,8 @@ function extractSection(code: string, sectionName: string): string[] {
 
         const line = code.substring(startIdx, actualEnd);
         startIdx = endIdx + 1;
-        const normalizedLine = collapseWhitespace(line.toLowerCase());
+        const stripped = stripInlineComment(line).trim();
+        const normalizedLine = collapseWhitespace(stripped.toLowerCase());
 
         if (!inSection) {
             if (normalizedLine === `begin ${normalizedSection}`) {
@@ -91,7 +94,6 @@ function extractSection(code: string, sectionName: string): string[] {
             break;
         }
 
-        const stripped = stripInlineComment(line).trim();
         if (stripped.length > 0) {
             sectionLines.push(stripped);
         }
@@ -120,18 +122,50 @@ function parseParameters(lines: string[]): Map<string, string> {
             const leftParts = left.split(' ').filter(Boolean);
             if (leftParts.length === 0) continue;
 
-            const name = leftParts[0];
-            const leftRemainder = leftParts.slice(1).join(' ');
+            const startOffset = leftParts.length >= 2 && /^\d+$/.test(leftParts[0]) ? 1 : 0;
+            const name = leftParts[startOffset];
+            const leftRemainder = leftParts.slice(startOffset + 1).join(' ');
             const expr = [leftRemainder, right].filter(Boolean).join(' ').trim();
             m.set(name, expr);
             continue;
         }
 
         const parts = collapseWhitespace(stripped).split(' ').filter(Boolean);
-        if (parts.length >= 2) {
+        if (parts.length >= 3 && /^\d+$/.test(parts[0])) {
+            m.set(parts[1], parts.slice(2).join(' '));
+        } else if (parts.length >= 2) {
             m.set(parts[0], parts.slice(1).join(' '));
         } else if (parts.length === 1) {
             m.set(parts[0], '');
+        }
+    }
+    return m;
+}
+
+function parseCompartments(lines: string[]): Map<string, string> {
+    const m = new Map<string, string>();
+    for (const line of lines) {
+        const stripped = stripInlineComment(line);
+        if (!stripped) continue;
+        const parts = collapseWhitespace(stripped).split(' ').filter(Boolean);
+        if (parts.length === 0) continue;
+        const name = parts.length >= 2 && /^\d+$/.test(parts[0]) ? parts[1] : parts[0];
+        m.set(name, normalizeWhitespace(stripped));
+    }
+    return m;
+}
+
+function parseFunctions(lines: string[]): Map<string, string> {
+    const m = new Map<string, string>();
+    for (const line of lines) {
+        const stripped = stripInlineComment(line);
+        if (!stripped) continue;
+        const normalized = normalizeWhitespace(stripped);
+        // Strip optional leading numeric index (e.g. "1 f(x) = ...")
+        const withoutIdx = normalized.replace(/^\d+\s+/, '');
+        const nameMatch = withoutIdx.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
+        if (nameMatch) {
+            m.set(nameMatch[1], withoutIdx);
         }
     }
     return m;
@@ -181,24 +215,97 @@ function parseObservables(lines: string[]): Map<string, string> {
     return m;
 }
 
+/**
+ * Tokenize a string on top-level whitespace (ignoring spaces inside parentheses).
+ */
+function splitTopLevelTokens(text: string): string[] {
+    const tokens: string[] = [];
+    let current = '';
+    let depth = 0;
+
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '(') {
+            depth++;
+            current += ch;
+        } else if (ch === ')') {
+            depth = Math.max(0, depth - 1);
+            current += ch;
+        } else if (depth === 0 && /\s/.test(ch)) {
+            if (current.length > 0) {
+                tokens.push(current);
+                current = '';
+            }
+        } else {
+            current += ch;
+        }
+    }
+    if (current.length > 0) {
+        tokens.push(current);
+    }
+    return tokens;
+}
+
+/**
+ * Split a normalized BNGL rule body (without label) into its reaction pattern
+ * (`reactants <-> products` or `reactants -> products`) and trailing rate/modifier text.
+ */
+function splitRulePatternAndRate(ruleBody: string): { pattern: string; rate: string } {
+    const normalized = normalizeWhitespace(ruleBody);
+    const biIdx = normalized.indexOf('<->');
+    const uniIdx = normalized.indexOf('->');
+
+    if (biIdx < 0 && uniIdx < 0) {
+        return { pattern: normalized, rate: '' };
+    }
+    const arrowIdx = biIdx >= 0 ? biIdx : uniIdx;
+    const arrow = biIdx >= 0 ? '<->' : '->';
+
+    const lhs = normalized.slice(0, arrowIdx).trim();
+    const rhs = normalized.slice(arrowIdx + arrow.length).trim();
+    const rhsTokens = splitTopLevelTokens(rhs);
+    if (rhsTokens.length === 0) {
+        return { pattern: `${lhs} ${arrow}`.trim(), rate: '' };
+    }
+
+    // Consume the product list: first species token, plus any additional `+ <species>` terms
+    let prodEnd = 1;
+    while (prodEnd < rhsTokens.length) {
+        const prev = rhsTokens[prodEnd - 1];
+        const next = rhsTokens[prodEnd];
+        if (next === '+' && prodEnd + 1 < rhsTokens.length) {
+            prodEnd += 2;
+        } else if (prev.endsWith('+')) {
+            prodEnd += 1;
+        } else if (/^\+[A-Za-z_@$]/.test(next)) {
+            prodEnd += 1;
+        } else {
+            break;
+        }
+    }
+
+    const products = rhsTokens.slice(0, prodEnd).join(' ');
+    const rate = rhsTokens.slice(prodEnd).join(' ');
+    return {
+        pattern: normalizeWhitespace(`${lhs} ${arrow} ${products}`),
+        rate,
+    };
+}
+
 function parseRules(lines: string[]): Map<string, string> {
     const m = new Map<string, string>();
     for (const line of lines) {
         const stripped = stripInlineComment(line);
         if (!stripped) continue;
-        // Use the rule name if prefixed with "name:", otherwise use normalized rule text as key
+        // Use the rule name if prefixed with "name:", otherwise use the reaction pattern (before rates/modifiers)
         const colonIdx = stripped.indexOf(':');
         const nameToken = colonIdx > 0 ? stripped.slice(0, colonIdx).trim() : '';
         if (colonIdx > 0 && /^[A-Za-z0-9_]+$/.test(nameToken)) {
             m.set(nameToken, normalizeWhitespace(stripped.slice(colonIdx + 1)));
         } else {
-            // Use the rule pattern (everything before the rate) as key for stable diffing
             const normalized = normalizeWhitespace(stripped);
-            const arrowIdx = normalized.indexOf('->');
-            const key = arrowIdx >= 0
-                ? normalizeWhitespace(normalized.slice(0, normalized.lastIndexOf(' ')))
-                : normalized;
-            m.set(key, normalized);
+            const { pattern } = splitRulePatternAndRate(normalized);
+            m.set(pattern, normalized);
         }
     }
     return m;
@@ -207,6 +314,7 @@ function parseRules(lines: string[]): Map<string, string> {
 function parseBNGL(code: string): ParsedSection {
     return {
         parameters: parseParameters(extractSection(code, 'parameters')),
+        compartments: parseCompartments(extractSection(code, 'compartments')),
         moleculeTypes: parseMoleculeTypes(extractSection(code, 'molecule types')),
         species: parseSpecies(
             [
@@ -215,6 +323,7 @@ function parseBNGL(code: string): ParsedSection {
             ],
         ),
         observables: parseObservables(extractSection(code, 'observables')),
+        functions: parseFunctions(extractSection(code, 'functions')),
         rules: parseRules(extractSection(code, 'reaction rules')),
     };
 }
@@ -238,15 +347,8 @@ function diffMaps(
         } else if (oldVal !== newVal) {
             let detail: string | undefined;
             if (detectRateChange) {
-                // For rules, try to detect rate-only vs pattern change.
-                // Rate is typically the last space-separated token after the last comma
-                // or the value after the reaction arrow's rate expression.
-                const oldParts = oldVal.split(/\s+/);
-                const newParts = newVal.split(/\s+/);
-                const oldRate = oldParts[oldParts.length - 1];
-                const newRate = newParts[newParts.length - 1];
-                const oldPattern = oldParts.slice(0, -1).join(' ');
-                const newPattern = newParts.slice(0, -1).join(' ');
+                const { pattern: oldPattern, rate: oldRate } = splitRulePatternAndRate(oldVal);
+                const { pattern: newPattern, rate: newRate } = splitRulePatternAndRate(newVal);
                 if (oldPattern === newPattern && oldRate !== newRate) {
                     detail = 'rate change';
                 } else if (oldPattern !== newPattern) {
@@ -279,9 +381,11 @@ export function computeSemanticDiff(oldCode: string, newCode: string): SemanticD
 
     const allChanges: SemanticChange[] = [
         ...diffMaps('parameters', oldParsed.parameters, newParsed.parameters, false),
+        ...diffMaps('compartments', oldParsed.compartments, newParsed.compartments, false),
         ...diffMaps('molecule_types', oldParsed.moleculeTypes, newParsed.moleculeTypes, false),
         ...diffMaps('species', oldParsed.species, newParsed.species, false),
         ...diffMaps('observables', oldParsed.observables, newParsed.observables, false),
+        ...diffMaps('functions', oldParsed.functions, newParsed.functions, false),
         ...diffMaps('rules', oldParsed.rules, newParsed.rules, true),
     ];
 
