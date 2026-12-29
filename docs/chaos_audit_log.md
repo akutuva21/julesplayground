@@ -369,3 +369,31 @@ The main trace showed zero page errors or failed requests. The five console erro
 | Medium | Run Local Sensitivity with all five parameters and log sensitivities. Uncheck kf and log sensitivities. “Selected: 4 / 5” appeared above “Rank: 5 / 5”, the kf row, “Std error (ln p)” and Export without a warning. | `6f895f93` identified the previous five-parameter log analysis for results and exports. Rerunning sent four names and `log_parameters=false`, gave rank 4/4 and cleared the warning. |
 
 **Local verification.** All seven new cases failed before their fixes. All 37 focused, 1,190 fast and 933 full safe tests passed, along with type-check, Chromium WASM smoke, quick build, dist verification (103 chunks, seven WASM artifacts), suppression and dead-code gates. Changed-file ESLint had zero errors and two existing warnings. Workspace lint reported 167 errors elsewhere. Full Knip listed existing unused code. No budgets, workflows or existing assertions were relaxed.
+
+## 2026-12-28 — Inference measurements and result identity
+
+**Seed** `2026-12-28-5e6c2d0f6d95304d` (local date plus 64 random bits, Python Random choice then sample). Blank Monaco at 1440×900. Chromium against local Vite preview of #1234 (`9563547f`, BNG3 `b7f15db6`). Reviewed all 21 open PRs. Used local fixtures for catalog requests. No RuleHub sync.
+
+### Journey in sampled order
+
+1. **Solvers.** Used reversible A–B binding and catalytic phosphorylation (kf 0.1, kr 0.05, kcat 0.2, A0 100, B0 80, end 40, 80 steps). ODE, SSA, NFsim, PLA, PSA and Auto drew FreeA, BoundAB and PhosA. Switched to Network during rapid runs. At A0/B0 of 5,000,000/4,000,000, edited kf to 0.98 during SSA, cancelled (“Simulation cancelled.”), undid to 0.1, redid to 0.98 and double-clicked ODE Run. Three curves returned.
+2. **Editor.** A slider changed source and chart. Running directly after editing kf to 5 changed the path. Renaming PhosA changed the legend. Broken BNGL marked lines 4, 4, 7 and 10, removed all curves and disabled Run. Recovered, opened Designer and renamed the model.
+3. **Persistence.** Saved, compared and restored versions (kf 0.1 and 0.88). Share link retained kf 0.42 on opening and full reload. Exported BNGL, SBML, NET, ODE and GDAT. BNGL and SBML re-import enabled Run. Reused the GDAT in fitting.
+4. **Visualizations.** Drag zoom showed 2–34, legend toggle reduced three curves to two, tested log scale. Visited Contact Map, Regulatory, Rules, Influence, Analysis and Rule Cartoons. Ran Reaction network analysis. Rotated and zoomed Model Explorer in 3D and switched to 2D (426 models). Ran a Trajectory Explorer ensemble and selected a UMAP point.
+5. **Analysis.** GDAT matched 81 times and three observables in Parameter Estimation. Nelder–Mead reported RMSE 1.16e-7 and “Did not converge”. The known 51 evaluations for a request of 50 were flagged (#1222). Exercised Auto-Generate, 1D Parameter Scan, Steady State, Local Sensitivity, Bifurcation, What-If Compare and Temporal Firing Analysis. Switching to the X/Y model cleared scan curves. Opened Sobol, Flux, Verification, PK/PD and Jupyter Export. Ran targeted Profile Likelihood and ABC-SMC probes below.
+6. **Tool initialization.** ODE, SSA and NFsim passed `npm run test:tool-init`. No `test:mcp-conformance` script. At 1024×680 no horizontal overflow in Time Courses or Network with Explorer closed/open. Toggled dark mode.
+
+Main trace had zero uncaught page errors and zero failed requests. Five console errors came from intentional syntax errors. Five 200 ms timeouts were optional textarea queries on panels without one. Targeted failures were visible in DOM state and downloaded files.
+
+### Reproduction and rebuilt Chromium replay
+
+Use the model above and CSV `time,FreeA,PhossA` with rows `0,100,999`, `1,27,888`, `2,21,777`. PhossA deliberately differs from PhosA.
+
+| Severity | Steps and base evidence | Verified change |
+|---|---|---|
+| High | Profile Likelihood, kf and kr, grid 5, range 10, nuisance re-optimization off. Paste CSV and start. “✓ 3 TP \| 1 Matching Obs” permitted a baseline fit, then “Profile likelihood baseline simulation is missing observable "PhossA".” | `9a7afcc8` names PhossA as excluded. Fit, profile and export all use FreeA. “Analysis Complete” appeared. |
+| High | ABC-SMC, A0 and B0, 10 particles, one population. Paste CSV, Start Inference, Export → Full result. Only one observable matched, yet data/experimental-data.csv claimed PhossA and 999, 888, 777 as measurements used. | `84def065` warns before running. Both rebuilt full ZIPs contained only time and FreeA (100, 27, 21), consistent with analysis/settings.json. |
+| High | ABC-SMC with 5,000 particles and FreeA at times 0 and 1. Click Clear while processing. The disabled textarea became empty. Auto-Generate was also enabled. During Auto-Generate ABC still allowed typing and offered no Cancel. Profile generation allowed Clear. | `20e6131d` locked all measurement edits while busy. Replayed both generators with 20,000 steps, cancelled and added row 2,16. It remained after five seconds. Deferred-promise tests also cover late completions after switching models. |
+| Medium | After ABC above, change particles to 200 and FreeA to 500,400. After profiling with FreeA alone, change grid 5 to 35 and enable nuisance re-optimization. Both retained old charts and Export without a notice. | `265f0fac` labels previous results and exports. Replay showed the original 10 particles or five grid points and fixed nuisance parameters. ZIP settings retained those values. Regression tests cover reverting edits and rerunning. |
+
+**Verification.** Nine focused tests passed, including eight that failed before their fixes and a generation success/error check. Type-check, fast (1,199), full safe (933), Chromium WASM smoke, quick build, dist verification (104 JS chunks, seven WASM artifacts), suppression and dead-code gates passed. Changed-file ESLint had zero errors and three existing warnings. Workspace lint had 167 errors in other files. Full Knip reported existing unused code. No test, workflow or budget was relaxed.
