@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { BNGLModel } from '../../types';
+import type { ResultsExportDescriptor } from '../../services/resultsExport';
+import { ProfileLikelihoodTab } from '../../components/tabs/ProfileLikelihoodTab';
+
+const { analyze, profile, simulate } = vi.hoisted(() => ({
+  analyze: vi.fn(), profile: vi.fn(), simulate: vi.fn(),
+}));
+vi.mock('../../services/bnglService', () => ({
+  bnglService: { analyze, simulate, getParameterOverridesForSource: () => ({}) },
+}));
+vi.mock('../../services/analysis/ProfileLikelihood', () => ({ profileLikelihood: profile }));
+vi.mock('../../hooks/useTheme', () => ({ useTheme: () => ['light', vi.fn()] }));
+vi.mock('recharts', () => ({ ResponsiveContainer: () => null, LineChart: 'div', Line: 'div',
+  ReferenceLine: 'div', XAxis: 'div', YAxis: 'div', CartesianGrid: 'div', Tooltip: 'div',
+  BarChart: 'div', Bar: 'div' }));
+
+let descriptor: ResultsExportDescriptor;
+vi.mock('../../components/ResultsExportDialog', () => ({
+  ResultsExportControl: (props: { descriptor: ResultsExportDescriptor }) => {
+    descriptor = props.descriptor;
+    return <button>Export</button>;
+  },
+}));
+
+const model: BNGLModel = {
+  name: 'Binding', parameters: { ka: 1 }, moleculeTypes: [], species: [],
+  observables: [{ type: 'Molecules', name: 'A', pattern: 'A()' }],
+  reactions: [], reactionRules: [],
+};
+const csv = 'time,Typo,A\n0,999,100\n1,888,75';
+const edit = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } });
+const click = (name: RegExp) => fireEvent.click(screen.getAllByRole('button', { name })[0]);
+
+beforeEach(() => {
+  vi.stubGlobal('Worker', class {});
+  profile.mockResolvedValue({
+    baselineSSR: 1, threshold: 4.84,
+    profiles: { ka: { grid: [1], ssr: [1], ci: { lower: 0.5, upper: 2 }, ciStatus: 'bounded' } },
+  });
+  analyze.mockResolvedValue({ result: { bestParams: [1], bestCost: 1, converged: true } });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+async function checkMeasurements() {
+  await screen.findByText('Export');
+  expect(analyze.mock.calls[0][1].analysisOptions).toMatchObject({
+    observable_names: ['A'], observed_values: [[100], [75]],
+  });
+  const artifact = descriptor.fullResult?.artifacts.find(item => item.id.endsWith('-input-data'));
+  const files = await artifact?.build('csv');
+  expect(files?.[0].content).toMatch(/^time,A\r?\n/);
+  expect(files?.[0].content).not.toContain('999');
+}
+
+it('uses the baseline fit columns for profiling and export and identifies excluded names', async () => {
+  render(<ProfileLikelihoodTab model={model} bnglText="binding" />);
+  edit(csv);
+  expect(screen.getByText(/excluded.*Typo/i)).toBeTruthy();
+  click(/Start Analysis/);
+  await checkMeasurements();
+  expect(profile.mock.calls[0][0].experimentalData).toEqual([
+    { time: 0, values: { A: 100 } }, { time: 1, values: { A: 75 } },
+  ]);
+});

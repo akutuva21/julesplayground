@@ -54,3 +54,16 @@ export function observationMatrix(data: ExperimentalDataPoint[], names: string[]
     return values[name];
   }));
 }
+
+/** Project a rectangular parsed CSV/GDAT onto the model, preserving input column order. */
+export function matchMeasurements(data: ExperimentalDataPoint[], observables: string[]) {
+  const available = new Set(observables);
+  const columns = data.length ? Object.keys(data[0].values) : [];
+  const names = columns.filter(name => available.has(name));
+  const excluded = columns.filter(name => !available.has(name));
+  const measurements = excluded.length === 0 ? data : data.map(({ time, values }) => ({
+    time,
+    values: Object.fromEntries(names.map(name => [name, values[name]])),
+  }));
+  return { names, excluded, measurements };
+}
