@@ -349,5 +349,43 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
   - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1 in Chromium)
   - Independent oracles: `BNG2.pl` EXIT 0 on test BNGL model; Ghostscript 10.08.0 (`gs -dBATCH -dNOPAUSE -dSAFER -sDEVICE=nullpage`) EXIT 0 on fixed EPS output (vs `/typecheck` EXIT 1 before fix).
 
+---
+
+## 2026-12-29
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-29` (base: `fix/daily-redteam-2026-12-28`, previous stacked PR: `#1236`; deduplicated against all open PRs `#1215`–`#1243`)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-27 and 2026-12-28):
+  1. **Lane 3 — Interactive Analysis Panels, Workspace Persistence & Version History State** (`services/workspace/workspaceManager.ts`, `services/workspace/autoSaveController.ts`, `services/historical/ModelVersionTracker.ts`, `services/versionHistoryStore.ts`, `components/tabs/ModelExplorerTab.tsx`)
+  2. **Lane 4 — Analysis Services, Dynamic Observables, Optimizers & Tool-Init Contracts** (`services/bngl/dynamicObservable.ts`, `services/analysis/optimization/sbplx.ts`, `services/analysis/ProfileLikelihood.ts`, `services/analysis/SobolSensitivity.ts`, `services/analysis/regularization.ts`, `scripts/tool_init_safety_check.mjs`)
+- **Verified Fixes (4)**:
+  1. **Silent manual-save drop with auto-save disabled, orphaned directory-rename auto-saves, and concurrent external-edit/tab races in `WorkspaceManager`** (`services/workspace/workspaceManager.ts`, `services/workspace/autoSaveController.ts`; regression test: `tests/workspace/workspaceManagerRedteam.spec.ts`):
+     - `saveNow()` called `autoSave.flush(path)`, which is a no-op whenever no debounced timer is pending—causing explicit manual saves (Cmd+S) to silently do nothing when `autoSaveEnabled === false` or when retrying after a transient write error (`saveState === 'error'`). Added `AutoSaveController.save(path, content)` (preserving per-file serialization and conflict guards) and routed dirty/errored tabs through it in `saveNow()`.
+     - `renameEntry` only flushed/cancelled `oldNorm` instead of nested open tabs under `${oldNorm}/`, allowing armed child auto-save timers to fire post-rename and resurrect old paths while losing pending edits; it also failed to remap `expandedDirs` (and `deleteEntry` leaked deleted directory entries in `expandedDirs`).
+     - `checkActiveFileExternalChange` evaluated `isClean` against a stale pre-`await` tab snapshot and never verified `this.provider === provider`, silently overwriting local edits typed while `readFile` was in flight; concurrent `openFile` calls on the same path also pushed duplicate tabs into `openTabs`. Fixed both with post-await provider/live-tab checks and deduplication.
+  2. **Broken math function calls and tight binary operators in `dynamicObservable`** (`services/bngl/dynamicObservable.ts`; regression test: `tests/services/dynamicObservableExpressions.spec.ts`):
+     - `TOKEN_CANDIDATE_REGEX` greedily attached `(?:\([^)]*\))?` to math function names (`sqrt`, `log`, `exp`, `max`, etc.), parsing `sqrt(A_tot)` and `exp(-kd * time)` as BNGL molecule patterns (matching 0 species and evaluating to `0`) and breaking nested calls like `log(A(b~p))` with unbalanced parentheses.
+     - `*` inside `[A-Za-z0-9_*]*` merged tight multiplication (`A_tot*2`, `A(b~p)*B(a)`) into invalid molecule names, and leading `[-+]?` on numeric tokens swallowed binary `-`/`+` (`A(b~p)-1`), triggering adjacent-token syntax errors.
+     - Replaced the monolithic regex with `scanExpressionTokens` so math function calls emit only their identifier (leaving argument expressions to be scanned normally), standalone `*` molecule wildcards remain intact without absorbing binary `*`, unsigned number tokens leave binary `+`/`-` as operators, and `validateObservablePattern` checks global parenthesis balance.
+  3. **Premature false convergence before step shrinking and `AbortSignal` violations in `sbplx`** (`services/analysis/optimization/sbplx.ts`; regression test: `tests/services/sbplxRedteam.spec.ts`):
+     - When a cycle failed to improve any subspace (e.g., oversized `initialStep` on a narrow basin), `sbplx` set `delta = 0` and halved `step *= 0.5`, then on the next iteration immediately triggered `Math.abs(prevFx - fx) < ftol` (`0 < ftol`) and `paramChangeNorm(delta, n) < xtol` (`0 < xtol`), returning `converged: true, stopReason: 'converged_f'` at the unimproved starting point without ever exploring the shrunk step sizes.
+     - Pre-aborted signals still invoked `f(x0)`, and mid-run aborts inside `nelderMead` still incremented `iter`, emitted `onProgress`, and misreported `stopReason: 'maxeval'` at the `maxEval` boundary.
+     - Tracked `improvedInCycle` so non-improving cycles continue shrinking until `max(|step|) < max(xtol, 1e-12)`, returned immediately before `f(x0)` when pre-aborted, and returned `'aborted'` immediately after any aborted subspace run.
+  4. **Broken reversible/multi-token rule diffing, ignored `compartments`/`functions` sections, and commented block headers in `ModelVersionTracker`** (`services/historical/ModelVersionTracker.ts`; regression test: `tests/services/modelVersionTrackerDiff.spec.ts`):
+     - `parseRules` and `diffMaps` split rules at the final whitespace token (`lastIndexOf(' ')` / `slice(0, -1)`), embedding forward rates into unnamed reversible rule keys (`A + B <-> C kf, kr` -> removed + added on forward-rate edit) and misclassifying named reversible, multi-token, or modifier-annotated rate edits as `'pattern change'`.
+     - `extractSection` compared `begin <section>` / `end <section>` without stripping inline `#` comments, silently skipping entire commented sections, and `parseBNGL` omitted `begin compartments` and `begin functions` (plus keyed indexed parameters `1 kf 0.1` under `'1'`).
+     - Added top-level `splitRulePatternAndRate` separating `+`-delimited products from trailing rates/modifiers, stripped inline comments before matching section delimiters, parsed `compartments` and `functions`, and stripped optional numeric parameter indices.
+- **Probed Clean**:
+  - `npm run test:tool-init` live browser BNG3 runtime safety check (`ode`, `ssa`, `nf` all OK, 0 runtime console errors).
+  - `services/trajectoryEmbedding.ts` feature scaling and normalization.
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors across all 9 modified/added `.ts` files)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched)
+  - `npm run test:fast`: PASS (147/147 files, 1,210/1,210 tests)
+  - `npx vitest run --config vitest.full.config.ts tests/services/sbplx.spec.ts tests/services/sbplxRedteam.spec.ts`: PASS (2/2 files, 10/10 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
+
+
 
 
