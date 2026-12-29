@@ -1,4 +1,3 @@
-import { secureRandom } from "../../src/utils/secureRandom";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BNGLModel } from '../../types';
 import { Card } from '../ui/Card';
@@ -8,10 +7,11 @@ import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { useTheme } from '../../hooks/useTheme';
 import { profileLikelihood, type ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
+import { useSyntheticMeasurements } from '../../src/hooks/useSyntheticMeasurements';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { checkBounds, parameterRange, validateFit } from '../../services/analysis/fitDiagnostics';
-import { observationMatrix, parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
+import { matchMeasurements, observationMatrix, parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
 import { formatValue } from '../../src/utils/formatValue';
 import {
   LineChart,
@@ -41,7 +41,15 @@ type ProfileSummary = Pick<ProfileLikelihoodResult, 'threshold' | 'baselineSSR'>
     ssr: number[];
     status: 'bounded' | 'grid limited' | 'flat on grid';
   }>;
-  settings: Record<string, unknown>;
+  settings: {
+    bounds: Array<{ name: string; min: number; max: number }>;
+    observableNames: string[];
+    gridPoints: number;
+    rangeFactor: number;
+    reoptimize: boolean;
+    confidenceLevel: number;
+    noiseVariance: number;
+  };
 };
 
 const DEFAULT_DATA = `time, A, B
@@ -90,7 +98,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [theme] = useTheme();
   const isDark = theme === 'dark';
 
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisRunning, setIsAnalyzing] = useState(false);
   const [results, setResults] = useState<ProfileSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,6 +107,8 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [rangeFactorInput, setRangeFactorInput] = useState('10');
   const [reoptimize, setReoptimize] = useState(true);
   const [dataInput, setDataInput] = useState(DEFAULT_DATA);
+  const { generating, generate, cancelGeneration } = useSyntheticMeasurements(model, setDataInput, setError);
+  const isAnalyzing = analysisRunning || generating;
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [completedExperimentalData, setCompletedExperimentalData] = useState<ExperimentalDataPoint[]>([]);
@@ -133,11 +143,9 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   }, [dataInput]);
 
   const observableNames = useMemo(() => (model ? model.observables.map((o) => o.name) : []), [model]);
-  const sharedObsNames = useMemo(() => {
-    if (parsedData.length === 0) return [] as string[];
-    const dataObs = Array.from(new Set(parsedData.flatMap((d) => Object.keys(d.values))));
-    return dataObs.filter((name) => observableNames.includes(name));
-  }, [observableNames, parsedData]);
+  const { names: sharedObsNames, excluded, measurements } = useMemo(
+    () => matchMeasurements(parsedData, observableNames), [parsedData, observableNames],
+  );
 
   const canRun =
     !isAnalyzing &&
@@ -148,6 +156,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     sharedObsNames.length > 0;
 
   const disabledReason = useMemo(() => {
+    if (generating) return 'Generating synthetic measurements';
     if (isAnalyzing) return 'Profile likelihood analysis is currently running';
     if (configValidation.nGridError) return configValidation.nGridError;
     if (configValidation.rangeFactorError) return configValidation.rangeFactorError;
@@ -162,6 +171,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     configValidation.nGridError,
     configValidation.rangeFactorError,
     dataError,
+    generating,
     isAnalyzing,
     parsedData.length,
     selectedParams.length,
@@ -197,6 +207,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
 
   const handleCancel = () => {
+    cancelGeneration();
     runGenerationRef.current += 1;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
@@ -204,23 +215,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   };
 
   const handleRun = async () => {
-    if (!model || selectedParams.length === 0) return;
-
-    if (!configValidation.isValid) {
-      setError(configValidation.nGridError || configValidation.rangeFactorError || 'Fix invalid profiling settings before running.');
-      return;
-    }
-
-    let parsedData: ExperimentalDataPoint[];
-    try {
-      parsedData = parseExperimentalData(dataInput);
-      if (parsedData.length === 0) {
-        throw new Error("No data points found. Click 'Auto-Generate' in the Experimental Data Editor to create synthetic data, or paste your own CSV.");
-      }
-    } catch (err: any) {
-      setError(err.message);
-      return;
-    }
+    if (!model || !canRun) return;
 
     abortControllerRef.current?.abort();
     const abortController = new AbortController();
@@ -239,28 +234,21 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         throw new Error('Profile likelihood requires the loaded BNGL source and BNG3 WASM worker.');
       }
 
-      const obsNames = Array.from(new Set(parsedData.flatMap((d) => Object.keys(d.values)))).filter((o) =>
-        model.observables.some((mo) => mo.name === o),
-      );
-      if (obsNames.length === 0) {
-        throw new Error('Experimental data contains no observables matching the current model.');
-      }
-
       if (!Number.isInteger(nGrid) || nGrid < 5 || !Number.isFinite(rangeFactor) || rangeFactor <= 1) {
         throw new Error('Use at least 5 grid points and a range factor above 1.');
       }
       const initial = selectedParams.map(name => model.parameters[name]);
       const bounds = selectedParams.map((name, i) => ({ name, ...parameterRange(initial[i], rangeFactor) }));
       checkBounds(bounds);
-      const timePoints = parsedData.map(d => d.time);
+      const timePoints = measurements.map(d => d.time);
       const parameterOverrides = bnglService.getParameterOverridesForSource(source) ?? {};
       const common = {
         parameter_names: selectedParams,
-        observable_names: obsNames,
+        observable_names: sharedObsNames,
         time_points: timePoints,
         lower_bounds: bounds.map(p => p.min),
         upper_bounds: bounds.map(p => p.max),
-        observed_values: observationMatrix(parsedData, obsNames),
+        observed_values: observationMatrix(measurements, sharedObsNames),
       };
       // Fit the MLE baseline first so profiles are anchored at the local optimum
       // (matches ProfileLikelihood.jl / LikelihoodProfiler.jl semantics).
@@ -290,7 +278,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         parameters: mleMap,
         parameterNames: selectedParams,
         nuisanceParameterNames: selectedParams,
-        experimentalData: parsedData,
+        experimentalData: measurements,
         nGrid,
         rangeFactor,
         bounds: boundsMap,
@@ -334,10 +322,10 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         profiles,
         threshold: profile.threshold,
         baselineSSR: profile.baselineSSR,
-        settings: { bounds, observableNames: obsNames, gridPoints: nGrid, rangeFactor, reoptimize, confidenceLevel: 0.95, noiseVariance: 1 },
+        settings: { bounds, observableNames: sharedObsNames, gridPoints: nGrid, rangeFactor, reoptimize, confidenceLevel: 0.95, noiseVariance: 1 },
       });
       setCompletedModelSource(bnglText || source);
-      setCompletedExperimentalData(parsedData);
+      setCompletedExperimentalData(measurements);
     } catch (err: any) {
       if (runGenerationRef.current === runId && !abortController.signal.aborted && err?.name !== 'AbortError') {
         setError(err?.message || 'Analysis failed');
@@ -351,6 +339,15 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
       }
     }
   };
+
+  const settingsChanged = results && (
+    !configValidation.isValid ||
+    results.settings.gridPoints !== nGrid ||
+    results.settings.rangeFactor !== rangeFactor ||
+    results.settings.reoptimize !== reoptimize ||
+    results.settings.bounds.length !== selectedParams.length ||
+    results.settings.bounds.some(({ name }, i) => name !== selectedParams[i])
+  );
 
   const exportDescriptor = React.useMemo(() => {
     if (!results) return null;
@@ -500,7 +497,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               {isAnalyzing ? (
                 <div className="flex items-center gap-2">
                   <LoadingSpinner className="w-4 h-4" />
-                  <span>Fitting and profiling…</span>
+                  <span>{generating ? 'Generating data…' : 'Fitting and profiling…'}</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -579,59 +576,12 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 <Button
                   variant="subtle"
                   className="h-6 px-2 text-[10px]"
-                  onClick={async () => {
-                    if (!model) return;
-                    setIsAnalyzing(true);
-                    setError(null);
-                    try {
-                      // Run a quick deterministic simulation to generate synthetic data
-                      const res = await bnglService.simulate(model, {
-                        method: 'ode',
-                        t_end: (model.simulationOptions ?? {}).t_end || 10,
-                        n_steps: (model.simulationOptions ?? {}).n_steps || 100,
-                      });
-
-                      const obsNames = model.observables.map(o => o.name);
-                      let csv = `time, ${obsNames.join(', ')}\n`;
-
-                      // We want 10 points
-                      const totalPoints = res.data.length;
-                      const step = Math.max(1, Math.floor((totalPoints - 1) / 9));
-
-                      const selectedIndices = [];
-                      for (let i = 0; i < totalPoints; i += step) selectedIndices.push(i);
-                      // Ensure the last point is always included if we didn't perfectly hit it
-                      if (selectedIndices[selectedIndices.length - 1] !== totalPoints - 1) {
-                         if (selectedIndices.length >= 10) selectedIndices[selectedIndices.length - 1] = totalPoints - 1;
-                         else selectedIndices.push(totalPoints - 1);
-                      }
-
-                      for (const idx of selectedIndices) {
-                        const row = res.data[idx];
-                        const rowVals = [String(row.time)];
-                        for (const name of obsNames) {
-                           const exact = row[name];
-                           if (!Number.isFinite(exact)) throw new Error(`Missing simulated value for ${name}.`);
-                           // +/- 2.5% random noise
-                           const noisy = exact * (1 + (secureRandom() - 0.5) * 0.05);
-                           rowVals.push(String(noisy));
-                        }
-                        csv += rowVals.join(', ') + '\n';
-                      }
-
-                      setDataInput(csv);
-                    } catch (e: any) {
-                      console.error("Auto-generate failed", e);
-                      setError("Failed to generate synthetic data: " + e.message);
-                    } finally {
-                      setIsAnalyzing(false);
-                    }
-                  }}
+                  onClick={generate}
                   disabled={isAnalyzing}
                 >
                   Auto-Generate
                 </Button>
-                <Button variant="subtle" className="h-6 px-2 text-[10px]" onClick={() => setDataInput('')}>Clear</Button>
+                <Button variant="subtle" className="h-6 px-2 text-[10px]" disabled={isAnalyzing} onClick={() => setDataInput('')}>Clear</Button>
               </div>
             </div>
             <textarea
@@ -643,6 +593,11 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               disabled={isAnalyzing}
               aria-label="Experimental data editor"
             />
+            {sharedObsNames.length > 0 && excluded.length > 0 && (
+              <p role="alert" className="text-xs text-amber-800 dark:text-amber-300">
+                Unmatched observables excluded from analysis and export: {excluded.join(', ')}.
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
               <span className="text-slate-500 dark:text-slate-400">Observables: {observableNames.join(', ')}</span>
               {dataError ? (
@@ -680,6 +635,13 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         {/* Results Summary & Dynamic Profile Charts */}
         {results && (
           <div className="flex flex-col gap-3 pb-1">
+            {settingsChanged && (
+              <p role="status" className="text-sm text-amber-800 dark:text-amber-300">
+                The profiles and export show the previous run ({results.settings.gridPoints} grid points,
+                range factor {results.settings.rangeFactor}, nuisance parameters {results.settings.reoptimize ? 're-optimized' : 'fixed'}).
+                Run again to apply the current settings.
+              </p>
+            )}
             {/* Horizontal Summary Strip */}
             <Card className="p-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                <div className="flex items-center gap-4">

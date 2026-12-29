@@ -1,5 +1,5 @@
-import { secureRandom } from "../../src/utils/secureRandom";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSyntheticMeasurements } from '../../src/hooks/useSyntheticMeasurements';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import type { ABCSMCProgress } from '../../services/analysis/inference/ABCSMC';
@@ -10,7 +10,7 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
 import { checkBounds } from '../../services/analysis/fitDiagnostics';
-import { observationMatrix, parseExperimentalData } from '../../src/services/data/experimentalData';
+import { matchMeasurements, observationMatrix, parseExperimentalData } from '../../src/services/data/experimentalData';
 import {
   BarChart,
   Bar,
@@ -34,7 +34,12 @@ interface PosteriorResult {
   posteriorSummary: Record<string, { mean: number; priorMin: number; priorMax: number }>;
   numParticles: number;
   totalSimulations: number;
-  settings: Record<string, unknown>;
+  settings: {
+    particles: number;
+    maxPopulations: number;
+    activePriors: Array<{ name: string; distribution: 'uniform'; min: number; max: number }>;
+    observableNames: string[];
+  };
 }
 const DEFAULT_DATA = `time, A, B
 0, 100, 0
@@ -138,7 +143,7 @@ export function validateAbcSmcConfig(raw: {
 }
 
 export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
-  const [isRunning, setIsRunning] = useState(false);
+  const [analysisRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<PosteriorResult | null>(null);
   const [progress, setProgress] = useState<ABCSMCProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +164,8 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const [nParticlesInput, setNParticlesInput] = useState('200');
   const [nPopulationsInput, setNPopulationsInput] = useState('5');
   const [dataInput, setDataInput] = useState(DEFAULT_DATA);
+  const { generating, generate, cancelGeneration } = useSyntheticMeasurements(model, setDataInput, setError);
+  const isRunning = analysisRunning || generating;
   const [priors, setPriors] = useState<Record<string, AbcPriorSpec>>({});
 
   // Reset priors from model parameters whenever the model changes
@@ -206,8 +213,9 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   }, [dataInput]);
 
   const observableNames = useMemo(() => (model ? model.observables.map(o => o.name) : []), [model]);
-  const dataObsNames = useMemo(() => (parsedData.length > 0 ? Object.keys(parsedData[0].values) : []), [parsedData]);
-  const sharedObsNames = useMemo(() => dataObsNames.filter(n => observableNames.includes(n)), [dataObsNames, observableNames]);
+  const { names: sharedObsNames, excluded, measurements } = useMemo(
+    () => matchMeasurements(parsedData, observableNames), [parsedData, observableNames],
+  );
 
   const canRun =
     configValidation.isValid &&
@@ -218,6 +226,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
     !dataError;
 
   const disabledReason = useMemo(() => {
+    if (generating) return 'Generating synthetic measurements';
     if (isRunning) return 'Inference is currently running';
     if (configValidation.nParticlesError) return configValidation.nParticlesError;
     if (configValidation.nPopulationsError) return configValidation.nPopulationsError;
@@ -227,9 +236,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
     if (parsedData.length === 0) return 'Provide experimental data or click Auto-Generate';
     if (sharedObsNames.length === 0) return 'Experimental data columns must match model observables — click Auto-Generate or update the CSV headers.';
     return undefined;
-  }, [activePriors.length, configValidation, dataError, isRunning, parsedData.length, sharedObsNames.length]);
+  }, [activePriors.length, configValidation, dataError, generating, isRunning, parsedData.length, sharedObsNames.length]);
 
   const handleCancel = () => {
+    cancelGeneration();
     runGenerationRef.current += 1;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
@@ -273,10 +283,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         analysisOptions: {
           parameter_names: activePriors.map((p) => p.name),
           observable_names: sharedObsNames,
-          time_points: parsedData.map((d) => d.time),
+          time_points: measurements.map((d) => d.time),
           lower_bounds: activePriors.map((p) => p.min),
           upper_bounds: activePriors.map((p) => p.max),
-          observed_values: observationMatrix(parsedData, sharedObsNames),
+          observed_values: observationMatrix(measurements, sharedObsNames),
           distance: 'rmse',
           num_particles: Math.max(10, nParticles),
           max_populations: Math.max(1, nPopulations),
@@ -302,7 +312,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         settings: { particles: nParticles, maxPopulations: nPopulations, activePriors, observableNames: sharedObsNames },
       });
       setCompletedModelSource(bnglText || source);
-      setCompletedExperimentalData(parsedData);
+      setCompletedExperimentalData(measurements);
     } catch (err: any) {
       if (runGenerationRef.current === runId && !abortController.signal.aborted && err?.name !== 'AbortError') {
         setError(err?.message || "Bayesian inference failed");
@@ -328,6 +338,27 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
       }),
     );
   }, [result]);
+
+  const measurementsChanged = useMemo(() => {
+    if (!result) return false;
+    const names = result.settings.observableNames;
+    return names.length !== sharedObsNames.length ||
+      names.some((name, i) => name !== sharedObsNames[i]) ||
+      completedExperimentalData.length !== measurements.length ||
+      completedExperimentalData.some(({ time, values }, i) =>
+        time !== measurements[i].time || names.some(name => values[name] !== measurements[i].values[name]),
+      );
+  }, [result, sharedObsNames, completedExperimentalData, measurements]);
+
+  const settingsChanged = result && (
+    measurementsChanged || !configValidation.isValid ||
+    result.settings.particles !== nParticles ||
+    result.settings.maxPopulations !== nPopulations ||
+    result.settings.activePriors.length !== activePriors.length ||
+    result.settings.activePriors.some(({ name, min, max }, i) =>
+      name !== activePriors[i].name || min !== activePriors[i].min || max !== activePriors[i].max,
+    )
+  );
 
   const exportDescriptor = useMemo(() => {
     if (!result) return null;
@@ -446,7 +477,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
               {isRunning ? (
                 <div className="flex items-center gap-2">
                   <LoadingSpinner className="w-4 h-4" />
-                  <span>Processing...</span>
+                  <span>{generating ? 'Generating data…' : 'Processing...'}</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -598,53 +629,12 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                  <Button
                    variant="subtle"
                    className="h-6 px-2 text-[10px]"
-                   onClick={async () => {
-                     if (!model) return;
-                     try {
-                       const simulationOptions = model.simulationOptions ?? {};
-                       const res = await bnglService.simulate(model, {
-                         method: 'ode',
-                        t_end: simulationOptions.t_end || 10,
-                        n_steps: simulationOptions.n_steps || 100,
-                       });
-
-                       const obsNames = model.observables.map(o => o.name);
-                       let csv = `time, ${obsNames.join(', ')}\n`;
-
-                       const totalPoints = res.data.length;
-                       const step = Math.max(1, Math.floor((totalPoints - 1) / 9));
-
-                       const selectedIndices = [];
-                       for (let i = 0; i < totalPoints; i += step) selectedIndices.push(i);
-                       if (selectedIndices[selectedIndices.length - 1] !== totalPoints - 1) {
-                          if (selectedIndices.length >= 10) selectedIndices[selectedIndices.length - 1] = totalPoints - 1;
-                          else selectedIndices.push(totalPoints - 1);
-                       }
-
-                       for (const idx of selectedIndices) {
-                         const row = res.data[idx];
-                         const rowVals = [String(row.time)];
-                         for (const name of obsNames) {
-                            const exact = row[name];
-                            if (!Number.isFinite(exact)) throw new Error(`Missing simulated value for ${name}.`);
-                            // +/- 2.5% random noise
-                            const noisy = exact * (1 + (secureRandom() - 0.5) * 0.05);
-                            rowVals.push(String(noisy));
-                         }
-                         csv += rowVals.join(', ') + '\n';
-                       }
-
-                       setError(null);
-                       setDataInput(csv);
-                     } catch (e) {
-                       console.error("Auto-generate failed", e);
-                       setError('Failed to generate synthetic data: ' + (e instanceof Error ? e.message : String(e)));
-                     }
-                   }}
+                   onClick={generate}
+                   disabled={isRunning}
                  >
                    Auto-Generate
                  </Button>
-                 <Button variant="subtle" className="h-6 px-2 text-[10px]" onClick={() => setDataInput('')}>Clear</Button>
+                 <Button variant="subtle" className="h-6 px-2 text-[10px]" disabled={isRunning} onClick={() => setDataInput('')}>Clear</Button>
             </div>
           </div>
           <textarea
@@ -656,6 +646,11 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             disabled={isRunning}
             aria-label="Experimental data editor"
           />
+          {sharedObsNames.length > 0 && excluded.length > 0 && (
+            <p role="alert" className="text-xs text-amber-800 dark:text-amber-300">
+              Unmatched observables excluded from analysis and export: {excluded.join(', ')}.
+            </p>
+          )}
           <div className="flex items-center justify-between text-[10px]">
             <span className="text-slate-500 dark:text-slate-400">Observables: {observableNames.join(', ')}</span>
             {dataError ? (
@@ -670,6 +665,12 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
 
         {result ? (
           <div className="space-y-6 pb-6">
+            {settingsChanged && (
+              <p role="status" className="text-sm text-amber-800 dark:text-amber-300">
+                The posterior and export show the previous run ({result.settings.particles} particles requested,
+                up to {result.settings.maxPopulations} populations). Run again to apply the current measurements and priors.
+              </p>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                  <Card className="p-6 shadow-lg border-t-4 border-t-indigo-500">
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
@@ -779,8 +780,8 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             <Card className="p-12 flex flex-col items-center justify-center text-center space-y-4">
                 <LoadingSpinner className="w-12 h-12 text-indigo-600" />
                 <div className="space-y-1">
-                    <h3 className="text-lg font-bold">Inference in Progress</h3>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">Evaluating particles…</p>
+                    <h3 className="text-lg font-bold">{generating ? 'Generating data' : 'Inference in Progress'}</h3>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">{generating ? 'Running ODE simulation…' : 'Evaluating particles…'}</p>
                 </div>
             </Card>
         ) : (
