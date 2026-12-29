@@ -279,8 +279,17 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
     const validationMessages = Object.values(validationErrors).filter((msg): msg is string => Boolean(msg));
     const hasValidationError = validationMessages.length > 0;
 
+    const hasModelObservables = (model?.observables?.length ?? 0) > 0;
+    const runDisabledReason = !model
+        ? 'Parse a valid model before running an ensemble.'
+        : !hasModelObservables
+            ? 'This model has no observables. Add at least one observable in a "begin observables" block to explore trajectory ensembles.'
+            : hasValidationError
+                ? validationMessages[0]
+                : undefined;
+
     const runEnsemble = async () => {
-        if (!model || hasValidationError) return;
+        if (!model || !hasModelObservables || hasValidationError) return;
 
         const ensembleSize = Number(ensembleSizeInput.trim());
         const parsedTEnd = Number(tEnd.trim());
@@ -727,8 +736,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                         {!isSimulating ? (
                             <Button
                                 onClick={runEnsemble}
-                                disabled={!model || hasValidationError}
-                                title={hasValidationError ? validationMessages[0] : undefined}
+                                disabled={!model || !hasModelObservables || hasValidationError}
+                                title={runDisabledReason}
                                 className="bg-indigo-600 hover:bg-indigo-500 text-white min-w-[140px]"
                             >
                                 ☄️ Run Ensemble
@@ -766,6 +775,14 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                         className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
                     >
                         {validationMessages.join(' ')}
+                    </div>
+                )}
+                {model && !hasModelObservables && (
+                    <div
+                        role="status"
+                        className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+                    >
+                        This model has no observables defined. Add at least one observable in a &ldquo;begin observables&rdquo; block to explore stochastic trajectory ensembles.
                     </div>
                 )}
             </Card>
