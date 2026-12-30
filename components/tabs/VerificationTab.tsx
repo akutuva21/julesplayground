@@ -61,9 +61,11 @@ export function validateVerificationConstraint(
 type Constraint = VerificationConstraint;
 type ConstraintDraft = Omit<Constraint, 'tolerance'> & { tolerance: string };
 
-function parseTolerance(input: string): number | undefined {
+const DEFAULT_TOLERANCE = 0.01;
+
+function parseTolerance(input: string): number {
     const text = input.trim();
-    if (!text) return undefined;
+    if (!text) return DEFAULT_TOLERANCE;
     return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
 }
 
@@ -91,9 +93,11 @@ const OPERATORS: { value: ConstraintOperator; label: string }[] = [
 
 export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results, modelSource }) => {
     const [drafts, setDrafts] = useState<ConstraintDraft[]>([]);
-    const constraints = useMemo(() => drafts.map(draft => ({
+    // Keep inactive edits for switching operators, but evaluate and export only active settings.
+    const constraints = useMemo<Constraint[]>(() => drafts.map(({ tolerance, ...draft }) => ({
         ...draft,
-        tolerance: parseTolerance(draft.tolerance),
+        value: draft.operator === 'constant' ? `Initial(${draft.observable})` : draft.value,
+        ...(operatorUsesTolerance(draft.operator) ? { tolerance: parseTolerance(tolerance) } : {}),
     })), [drafts]);
     const nextConstraintIdRef = useRef(1);
     const [manualVerifiedResults, setManualVerifiedResults] = useState<{
@@ -126,7 +130,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             observable: observableNames[0] || '',
             operator: '<',
             value: '100',
-            tolerance: '0.01',
+            tolerance: String(DEFAULT_TOLERANCE),
         };
         setDrafts(prev => [...prev, newConstraint]);
         setManualVerifiedResults(null);
@@ -224,7 +228,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         const usesTolerance = operatorUsesTolerance(constraint.operator);
         const rawTolerance = constraint.tolerance;
         const tolerance =
-            rawTolerance ?? 0.01;
+            rawTolerance ?? DEFAULT_TOLERANCE;
         if (usesTolerance && (!Number.isFinite(tolerance) || tolerance < 0)) {
             return {
                 constraintId: constraint.id,
@@ -351,7 +355,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             observable: constraint.observable,
             operator: constraint.operator,
             value: constraint.value,
-            tolerance: constraint.tolerance ?? 0.01,
+            tolerance: constraint.tolerance ?? '',
             passed: result?.passed ?? false,
             failed_at: result?.failedAt ?? '',
             message: result?.message ?? 'Not verified',
@@ -477,7 +481,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                                 type="text"
                                                 inputMode="decimal"
                                                 value={usesTolerance ? drafts[index].tolerance : ''}
-                                                placeholder={usesTolerance ? '0.01' : 'N/A'}
+                                                placeholder={usesTolerance ? String(DEFAULT_TOLERANCE) : 'N/A'}
                                                 onChange={(e) => updateConstraint(constraint.id, 'tolerance', e.target.value)}
                                                 disabled={!usesTolerance}
                                                 title={usesTolerance ? 'Relative tolerance for equality/constant check' : "Tolerance only applies to '=' and 'Constant' constraints"}
