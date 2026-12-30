@@ -339,7 +339,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
           <div className="relative flex items-center">
             <Dropdown
               trigger={
-                <button aria-label="Analysis options" aria-haspopup="menu" className={`flex items-center gap-1 py-2 px-3 border-b-2 font-medium text-sm transition-colors ${isAnalysisTab || activeTab === 10
+                <button type="button" aria-label="Analysis options" aria-haspopup="menu" className={`flex items-center gap-1 py-2 px-3 border-b-2 font-medium text-sm transition-colors ${isAnalysisTab || activeTab === 10
                   ? 'border-teal-700 text-teal-700 dark:text-teal-400 dark:border-teal-400'
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-800 hover:border-slate-300 dark:hover:text-slate-100 dark:hover:border-slate-600'
                   }`}>
@@ -391,6 +391,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
           {activeTab === 1 && (
             <div role="group" aria-label="Network View Mode" className="flex flex-wrap items-center gap-0.5 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-0.5 max-w-full min-w-0">
             <button
+              type="button"
               onClick={() => setNetworkViewMode('contact')}
               aria-pressed={networkViewMode === 'contact'}
               aria-label="Switch to Contact Map view"
@@ -403,6 +404,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setNetworkViewMode('regulatory')}
               aria-pressed={networkViewMode === 'regulatory'}
               aria-label="Switch to Regulatory view"
@@ -415,6 +417,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setNetworkViewMode('rules')}
               aria-pressed={networkViewMode === 'rules'}
               aria-label="Switch to Rules view"
@@ -427,6 +430,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setNetworkViewMode('influence')}
               aria-pressed={networkViewMode === 'influence'}
               aria-label="Switch to Influence view"
@@ -438,6 +442,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
               Influence
             </button>
             <button
+              type="button"
               onClick={() => setNetworkViewMode('analysis')}
               aria-pressed={networkViewMode === 'analysis'}
               aria-label="Switch to Analysis view"

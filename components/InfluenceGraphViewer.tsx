@@ -117,13 +117,120 @@ export function getInfluenceGraphNodeStyles(isDark: boolean): cytoscape.Styleshe
   };
 }
 
+export function getInfluenceGraphStyles(isDark: boolean): cytoscape.StylesheetStyle[] {
+  return [
+    getInfluenceGraphNodeStyles(isDark),
+    // Activation edge: green, filled arrow
+    {
+      selector: 'edge[edgeType = "activation-definite"]',
+      style: {
+        'line-color': '#22c55e',
+        'target-arrow-color': '#22c55e',
+        'target-arrow-shape': 'triangle',
+        'curve-style': 'bezier',
+        width: 2,
+        'arrow-scale': 1.2,
+      },
+    },
+    {
+      selector: 'edge[edgeType = "activation-possible"]',
+      style: {
+        'line-color': '#86efac',
+        'target-arrow-color': '#86efac',
+        'target-arrow-shape': 'triangle',
+        'curve-style': 'bezier',
+        'line-style': 'dashed',
+        width: 1.5,
+        'arrow-scale': 1,
+      },
+    },
+    // Inhibition edge: magenta, flat-head (tee) arrow
+    {
+      selector: 'edge[edgeType = "inhibition-definite"]',
+      style: {
+        'line-color': '#ec4899',
+        'target-arrow-color': '#ec4899',
+        'target-arrow-shape': 'tee',
+        'curve-style': 'bezier',
+        width: 2,
+        'arrow-scale': 1.2,
+      },
+    },
+    {
+      selector: 'edge[edgeType = "inhibition-possible"]',
+      style: {
+        'line-color': '#f9a8d4',
+        'target-arrow-color': '#f9a8d4',
+        'target-arrow-shape': 'tee',
+        'curve-style': 'bezier',
+        'line-style': 'dashed',
+        width: 1.5,
+        'arrow-scale': 1,
+      },
+    },
+    // Mixed activation+inhibition: orange
+    {
+      selector: 'edge[edgeType = "mixed"]',
+      style: {
+        'line-color': '#f59e0b',
+        'target-arrow-color': '#f59e0b',
+        'target-arrow-shape': 'diamond',
+        'curve-style': 'bezier',
+        width: 2,
+        'arrow-scale': 1.2,
+      },
+    },
+    // Self-loop influence edges
+    {
+      selector: 'edge:loop',
+      style: {
+        'curve-style': 'unbundled-bezier',
+        'loop-direction': '-45deg',
+        'loop-sweep': '-90deg',
+        'control-point-distances': '40',
+        'control-point-weights': '0.5',
+      },
+    },
+    // Selected node
+    {
+      selector: 'node.selected',
+      style: {
+        'border-color': '#3b82f6',
+        'border-width': 3,
+        'background-color': isDark ? '#1e3a5f' : '#dbeafe',
+      },
+    },
+    // Dimmed elements when a node is selected
+    {
+      selector: '.influence-dimmed',
+      style: {
+        opacity: 0.15,
+      },
+    },
+  ];
+}
+
 export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ graphData }) => {
   const [theme] = useTheme();
+  const isDark = theme === 'dark';
+  const isDarkRef = useRef(isDark);
   const [isLayoutRunning, setIsLayoutRunning] = useState(false);
   const [activeLayout, setActiveLayout] = useState<LayoutType>('circle');
   const [selectedNode, setSelectedNode] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<cytoscape.Core | null>(null);
+  const hasMountedThemeRef = useRef(false);
+
+  useEffect(() => {
+    isDarkRef.current = isDark;
+    if (!hasMountedThemeRef.current) {
+      hasMountedThemeRef.current = true;
+      return;
+    }
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    cy.style(getInfluenceGraphStyles(isDark)).update();
+  }, [isDark]);
 
   useEffect(() => {
     if (!containerRef.current || graphData.nodes.length === 0) return;
@@ -155,96 +262,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
     const cy = cytoscape({
       container: containerRef.current,
       elements,
-      style: [
-        getInfluenceGraphNodeStyles(theme === 'dark'),
-        // Activation edge: green, filled arrow
-        {
-          selector: 'edge[edgeType = "activation-definite"]',
-          style: {
-            'line-color': '#22c55e',
-            'target-arrow-color': '#22c55e',
-            'target-arrow-shape': 'triangle',
-            'curve-style': 'bezier',
-            width: 2,
-            'arrow-scale': 1.2,
-          },
-        },
-        {
-          selector: 'edge[edgeType = "activation-possible"]',
-          style: {
-            'line-color': '#86efac',
-            'target-arrow-color': '#86efac',
-            'target-arrow-shape': 'triangle',
-            'curve-style': 'bezier',
-            'line-style': 'dashed',
-            width: 1.5,
-            'arrow-scale': 1,
-          },
-        },
-        // Inhibition edge: magenta, flat-head (tee) arrow
-        {
-          selector: 'edge[edgeType = "inhibition-definite"]',
-          style: {
-            'line-color': '#ec4899',
-            'target-arrow-color': '#ec4899',
-            'target-arrow-shape': 'tee',
-            'curve-style': 'bezier',
-            width: 2,
-            'arrow-scale': 1.2,
-          },
-        },
-        {
-          selector: 'edge[edgeType = "inhibition-possible"]',
-          style: {
-            'line-color': '#f9a8d4',
-            'target-arrow-color': '#f9a8d4',
-            'target-arrow-shape': 'tee',
-            'curve-style': 'bezier',
-            'line-style': 'dashed',
-            width: 1.5,
-            'arrow-scale': 1,
-          },
-        },
-        // Mixed activation+inhibition: orange
-        {
-          selector: 'edge[edgeType = "mixed"]',
-          style: {
-            'line-color': '#f59e0b',
-            'target-arrow-color': '#f59e0b',
-            'target-arrow-shape': 'diamond',
-            'curve-style': 'bezier',
-            width: 2,
-            'arrow-scale': 1.2,
-          },
-        },
-        // Self-loop influence edges
-        {
-          selector: 'edge:loop',
-          style: {
-            'curve-style': 'unbundled-bezier',
-            'loop-direction': '-45deg',
-            'loop-sweep': '-90deg',
-            'control-point-distances': '40',
-            'control-point-weights': '0.5',
-          },
-        },
-        // Selected node
-        {
-          selector: 'node.selected',
-          style: {
-            'border-color': '#3b82f6',
-            'border-width': 3,
-            'background-color': theme === 'dark' ? '#1e3a5f' : '#dbeafe',
-          },
-        },
-        // Dimmed elements when a node is selected
-        {
-          selector: '.influence-dimmed',
-          style: {
-            opacity: 0.15,
-          },
-        },
-      ],
+      style: getInfluenceGraphStyles(isDarkRef.current),
       layout: { ...LAYOUT_CONFIGS.circle, animate: false },
     });
 
@@ -269,7 +287,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
         event.target.style('label', reasons);
         event.target.style('font-size', '9px');
         event.target.style('text-rotation', 'autorotate');
-        event.target.style('color', theme === 'dark' ? '#94a3b8' : '#64748b');
+        event.target.style('color', isDarkRef.current ? '#cbd5e1' : '#334155');
       }
     });
     cy.on('mouseout', 'edge', (event) => {
@@ -304,7 +322,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
       cyRef.current?.destroy();
       cyRef.current = null;
     };
-  }, [graphData, theme]);
+  }, [graphData]);
 
   // Apply selection highlighting
   useEffect(() => {
@@ -423,9 +441,10 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
             <span>{graphData.nodes.length} rules, {graphData.edges.length} edges</span>
             {selectedNode !== null && (
               <button
+                type="button"
                 className="underline cursor-pointer hover:text-slate-700 dark:hover:text-slate-300"
                 onClick={() => setSelectedNode(null)}
-                aria-label="Clear node selection"
+                aria-label="Clear selection of rule node"
               >
                 Clear selection
               </button>
@@ -443,7 +462,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
       />
 
       {/* Legend */}
-      <div className="flex items-center gap-4 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
+      <div className="flex items-center gap-4 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700">
         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</div>
         <div className="flex items-center gap-4 text-xs flex-wrap">
           <div className="flex items-center gap-2">

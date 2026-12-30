@@ -14,7 +14,7 @@ export const Tooltip: React.FC<TooltipProps> = ({ children, content }) => {
       <div
         id={tooltipId}
         role="tooltip"
-        className="absolute bottom-full mb-2 w-max max-w-xs bg-slate-800 text-white text-xs rounded-md px-2 py-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none z-10"
+        className="absolute bottom-full mb-2 w-max max-w-xs bg-slate-800 text-white text-xs rounded-md px-2 py-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 pointer-events-none z-10"
       >
         {content}
       </div>

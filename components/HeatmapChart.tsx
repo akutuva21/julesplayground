@@ -100,7 +100,7 @@ export const HeatmapChart: React.FC<HeatmapChartProps> = ({
   }, [ys]);
 
   if (!data || data.length === 0) {
-    return <div className="text-sm text-slate-500 dark:text-slate-400">No data to render</div>;
+    return <div className="text-sm text-slate-600 dark:text-slate-300">No data to render</div>;
   }
 
   const cols = xs.length;
@@ -264,7 +264,7 @@ export const HeatmapChart: React.FC<HeatmapChartProps> = ({
         <div
           role="tooltip"
           aria-live="polite"
-          className="absolute z-10 rounded border border-slate-200 dark:border-slate-700 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-900 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 shadow-sm"
+          className="absolute z-10 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 shadow-sm"
           style={{ left: tooltip.left, top: tooltip.top, maxWidth: 320 }}
         >
           <div className="font-semibold text-slate-900 dark:text-slate-100">
