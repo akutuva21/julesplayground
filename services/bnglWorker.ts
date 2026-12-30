@@ -346,6 +346,57 @@ function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGL
   };
 }
 
+const resolvePartitionedWorkerOverrides = (
+  payloadRecord: Record<string, unknown>,
+  bnglSource?: string,
+  cachedModelId?: number,
+): PartitionedOverrides => {
+  const rawParamOverrides = isRecord(payloadRecord.parameterOverrides)
+    ? (payloadRecord.parameterOverrides as Record<string, number>)
+    : undefined;
+  const explicitSpecies = isRecord(payloadRecord.speciesOverrides)
+    ? (payloadRecord.speciesOverrides as Record<string, number>)
+    : undefined;
+  const explicitCompartments = isRecord(payloadRecord.compartmentOverrides)
+    ? (payloadRecord.compartmentOverrides as Record<string, number>)
+    : undefined;
+
+  let partitioned: PartitionedOverrides = {};
+  if (rawParamOverrides && Object.keys(rawParamOverrides).length > 0) {
+    let modelForPartition: BNGLModel | undefined;
+    if (cachedModelId !== undefined) {
+      const cached = cachedModels.get(cachedModelId);
+      const cachedSrc = cachedSources.get(cachedModelId);
+      if (cached && (!bnglSource || cachedSrc === bnglSource)) {
+        modelForPartition = cached;
+      }
+    }
+    if (!modelForPartition && bnglSource) {
+      try {
+        modelForPartition = parseBnglModel(bnglSource);
+      } catch {
+        // Leave unpartitioned if BNGL source is intentionally invalid; BNG3 reports the parse error.
+      }
+    }
+    partitioned = modelForPartition
+      ? partitionModelOverrides(modelForPartition, rawParamOverrides)
+      : { parameterOverrides: rawParamOverrides };
+  }
+
+  const speciesOverrides = explicitSpecies
+    ? { ...(partitioned.speciesOverrides ?? {}), ...explicitSpecies }
+    : partitioned.speciesOverrides;
+  const compartmentOverrides = explicitCompartments
+    ? { ...(partitioned.compartmentOverrides ?? {}), ...explicitCompartments }
+    : partitioned.compartmentOverrides;
+
+  return {
+    ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+    ...(speciesOverrides ? { speciesOverrides } : {}),
+    ...(compartmentOverrides ? { compartmentOverrides } : {}),
+  };
+};
+
 const runWithPersistentSession = async (
   cachedModelId: number,
   bnglSource: string,
@@ -353,6 +404,20 @@ const runWithPersistentSession = async (
   overrides: PartitionedOverrides,
   params: Parameters<typeof runFiniteActionsWithSession>[2],
 ): Promise<Bng3SimulationResults> => {
+  // BNG3 session reset actions (resetParameters/resetConcentrations) do not
+  // restore mutated compartment volumes, so compartment overrides must run in
+  // an isolated one-shot session to avoid leaking into subsequent runs.
+  if (overrides.compartmentOverrides && Object.keys(overrides.compartmentOverrides).length > 0) {
+    return runFiniteActionsWithBng3({
+      bnglSource,
+      sourceName,
+      ...(overrides.parameterOverrides ? { parameterOverrides: overrides.parameterOverrides } : {}),
+      ...(overrides.speciesOverrides ? { speciesOverrides: overrides.speciesOverrides } : {}),
+      compartmentOverrides: overrides.compartmentOverrides,
+      ...params,
+    });
+  }
+
   const effectiveSource = params.mode === 'one_phase'
     ? normalizeBnglSourceForFiniteOnePhase(bnglSource)
     : bnglSource;
@@ -388,7 +453,6 @@ const runWithPersistentSession = async (
     ],
     ...(overrides.parameterOverrides ? { parameter_overrides: overrides.parameterOverrides } : {}),
     ...(overrides.speciesOverrides ? { species_overrides: overrides.speciesOverrides } : {}),
-    ...(overrides.compartmentOverrides ? { compartment_overrides: overrides.compartmentOverrides } : {}),
   });
   if (!resetResp.ok) {
     throw new Error(formatBng3HostError(resetResp));
@@ -955,11 +1019,18 @@ if (typeof ctx.addEventListener === 'function') {
             if (bnglSource) {
               workerVerboseLog('[Worker] Using BNG3 bng3_finite for simulation');
 
+              const hasAuthoredSimulateAction =
+                phases.length > 0 ||
+                (model.actions ?? []).some((a) => /^simulate(?:_|$)/i.test(String(a.type ?? '')));
+
               const hasMultiStageProtocol =
-                hasMixedMethods ||
-                phases.length > 1 ||
-                (model.parameterChanges?.length ?? 0) > 0 ||
-                (model.concentrationChanges?.length ?? 0) > 0;
+                hasAuthoredSimulateAction &&
+                (
+                  hasMixedMethods ||
+                  phases.length > 1 ||
+                  (model.parameterChanges?.length ?? 0) > 0 ||
+                  (model.concentrationChanges?.length ?? 0) > 0
+                );
 
               const matchesProtocolMethod =
                 !requestedExplicitMethod ||
@@ -985,7 +1056,7 @@ if (typeof ctx.addEventListener === 'function') {
               const hasAuthoredActions =
                 (hasMultiStageProtocol && matchesProtocolMethod) ||
                 singlePhaseUnmodified ||
-                (!requestedExplicitMethod && phases.length === 0 && (model.actions?.length ?? 0) > 0);
+                (!requestedExplicitMethod && phases.length === 0 && hasAuthoredSimulateAction);
 
               const mode: 'authored' | 'one_phase' = hasAuthoredActions ? 'authored' : 'one_phase';
               const phaseOptions: FinitePhaseOptions | undefined =
@@ -1255,51 +1326,103 @@ if (typeof ctx.addEventListener === 'function') {
           if (!bnglSource) {
             throw new Error('run_actions requires original BNGL source');
           }
-          const phaseOptions = isRecord(p.phaseOptions)
-            ? (p.phaseOptions as unknown as FinitePhaseOptions)
+          const phaseOptionsRaw = isRecord(p.phaseOptions)
+            ? (p.phaseOptions as Record<string, unknown>)
             : undefined;
-          assertSupportedSolver(phaseOptions?.solver);
+          const phaseMethod = typeof phaseOptionsRaw?.method === 'string'
+            ? phaseOptionsRaw.method
+            : undefined;
+          const partitioned = resolvePartitionedWorkerOverrides(p, bnglSource);
+          const sourceName = typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl';
 
-          const results = await runFiniteActionsWithBng3({
-            bnglSource,
-            sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
-            ...(isRecord(p.parameterOverrides)
-              ? { parameterOverrides: p.parameterOverrides as Record<string, number> }
-              : {}),
-            ...(isRecord(p.speciesOverrides)
-              ? { speciesOverrides: p.speciesOverrides as Record<string, number> }
-              : {}),
-            ...(isRecord(p.compartmentOverrides)
-              ? { compartmentOverrides: p.compartmentOverrides as Record<string, number> }
-              : {}),
-            ...(Array.isArray(p.actions)
-              ? { actions: p.actions as SessionUpdateAction[] }
-              : {}),
-            ...(p.mode === 'authored' || p.mode === 'one_phase'
-              ? { mode: p.mode }
-              : {}),
-            ...(phaseOptions ? { phaseOptions } : {}),
-            ...(typeof p.includeSpeciesData === 'boolean'
-              ? { includeSpeciesData: p.includeSpeciesData }
-              : {}),
-            ...(typeof p.includeExpandedNetwork === 'boolean'
-              ? { includeExpandedNetwork: p.includeExpandedNetwork }
-              : {}),
-            ...(typeof p.includeFunctions === 'boolean'
-              ? { includeFunctions: p.includeFunctions }
-              : {}),
-            ...(typeof p.recordFirings === 'boolean'
-              ? { recordFirings: p.recordFirings }
-              : {}),
-            ...(typeof p.maxFiringEvents === 'number'
-              ? { maxFiringEvents: p.maxFiringEvents }
-              : {}),
-            ...(typeof p.maxEvents === 'number' ? { maxEvents: p.maxEvents } : {}),
-            ...(typeof p.maxSimSteps === 'number' ? { maxSimSteps: p.maxSimSteps } : {}),
-            ...(typeof p.maxSpecies === 'number' ? { maxSpecies: p.maxSpecies } : {}),
-            ...(typeof p.maxReactions === 'number' ? { maxReactions: p.maxReactions } : {}),
-            ...(typeof p.maxIterations === 'number' ? { maxIterations: p.maxIterations } : {}),
-          });
+          let results: Bng3SimulationResults;
+          if (p.mode === 'one_phase' && (phaseMethod === 'nf' || phaseMethod === 'nfsim')) {
+            let hasSpeciesObservables = false;
+            try {
+              const parsed = parseBnglModel(bnglSource);
+              hasSpeciesObservables = (parsed.observables || []).some(
+                (obs) => String(obs.type ?? '').toLowerCase() === 'species',
+              );
+            } catch {
+              // Let bng3_nf report any BNGL syntax error.
+            }
+            const nfOpts = isRecord(p.nfOptions) ? (p.nfOptions as Record<string, unknown>) : undefined;
+            const nfEngineRaw = nfOpts?.engine ?? phaseOptionsRaw?.engine;
+            const nfEngine: 'auto' | 'nfnext' | 'nfcore' =
+              nfEngineRaw === 'nfnext' || nfEngineRaw === 'nfcore' ? nfEngineRaw : 'auto';
+            const utl = typeof nfOpts?.utl === 'number'
+              ? nfOpts.utl
+              : (typeof phaseOptionsRaw?.utl === 'number' ? phaseOptionsRaw.utl : undefined);
+            const gml = typeof nfOpts?.gml === 'number'
+              ? nfOpts.gml
+              : (typeof phaseOptionsRaw?.gml === 'number' ? phaseOptionsRaw.gml : undefined);
+            const equil = typeof nfOpts?.equilibrate === 'number'
+              ? nfOpts.equilibrate
+              : (typeof phaseOptionsRaw?.equil === 'number' ? phaseOptionsRaw.equil : undefined);
+            const seed = typeof phaseOptionsRaw?.seed === 'number' ? phaseOptionsRaw.seed : undefined;
+            const maxEvents = typeof p.maxEvents === 'number'
+              ? p.maxEvents
+              : (typeof phaseOptionsRaw?.max_events === 'number' ? phaseOptionsRaw.max_events : undefined);
+            const maxSimSteps = typeof p.maxSimSteps === 'number'
+              ? p.maxSimSteps
+              : (typeof phaseOptionsRaw?.max_sim_steps === 'number' ? phaseOptionsRaw.max_sim_steps : undefined);
+
+            results = await runNfWithBng3({
+              bngl_source: bnglSource,
+              source_name: sourceName,
+              engine: nfEngine,
+              ...(partitioned.parameterOverrides ? { parameter_overrides: partitioned.parameterOverrides } : {}),
+              ...(partitioned.speciesOverrides ? { species_overrides: partitioned.speciesOverrides } : {}),
+              ...(partitioned.compartmentOverrides ? { compartment_overrides: partitioned.compartmentOverrides } : {}),
+              t_end: typeof phaseOptionsRaw?.t_end === 'number' ? phaseOptionsRaw.t_end : 10,
+              n_steps: typeof phaseOptionsRaw?.n_steps === 'number' ? phaseOptionsRaw.n_steps : 100,
+              ...(seed !== undefined ? { seed } : {}),
+              ...(utl !== undefined ? { utl } : {}),
+              ...(gml !== undefined ? { gml } : {}),
+              ...(equil !== undefined ? { equil } : {}),
+              ...(hasSpeciesObservables ? { cb: true } : {}),
+              ...(maxEvents !== undefined ? { max_events: maxEvents } : {}),
+              ...(maxSimSteps !== undefined ? { max_sim_steps: maxSimSteps } : {}),
+            });
+          } else {
+            const phaseOptions = phaseOptionsRaw as unknown as FinitePhaseOptions | undefined;
+            assertSupportedSolver(phaseOptions?.solver);
+
+            results = await runFiniteActionsWithBng3({
+              bnglSource,
+              sourceName,
+              ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+              ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+              ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
+              ...(Array.isArray(p.actions)
+                ? { actions: p.actions as SessionUpdateAction[] }
+                : {}),
+              ...(p.mode === 'authored' || p.mode === 'one_phase'
+                ? { mode: p.mode }
+                : {}),
+              ...(phaseOptions ? { phaseOptions } : {}),
+              ...(typeof p.includeSpeciesData === 'boolean'
+                ? { includeSpeciesData: p.includeSpeciesData }
+                : {}),
+              ...(typeof p.includeExpandedNetwork === 'boolean'
+                ? { includeExpandedNetwork: p.includeExpandedNetwork }
+                : {}),
+              ...(typeof p.includeFunctions === 'boolean'
+                ? { includeFunctions: p.includeFunctions }
+                : {}),
+              ...(typeof p.recordFirings === 'boolean'
+                ? { recordFirings: p.recordFirings }
+                : {}),
+              ...(typeof p.maxFiringEvents === 'number'
+                ? { maxFiringEvents: p.maxFiringEvents }
+                : {}),
+              ...(typeof p.maxEvents === 'number' ? { maxEvents: p.maxEvents } : {}),
+              ...(typeof p.maxSimSteps === 'number' ? { maxSimSteps: p.maxSimSteps } : {}),
+              ...(typeof p.maxSpecies === 'number' ? { maxSpecies: p.maxSpecies } : {}),
+              ...(typeof p.maxReactions === 'number' ? { maxReactions: p.maxReactions } : {}),
+              ...(typeof p.maxIterations === 'number' ? { maxIterations: p.maxIterations } : {}),
+            });
+          }
 
           const compact = toCompactSimulationResult(results);
           if (compact) {
@@ -1348,17 +1471,15 @@ if (typeof ctx.addEventListener === 'function') {
         const pattern = typeof p.pattern === 'string' ? p.pattern : '';
         if (!pattern.trim()) throw new Error('bng3_eval_observable requires non-empty pattern');
         const observableType = p.observableType === 'Species' ? 'Species' : 'Molecules';
+        const partitioned = resolvePartitionedWorkerOverrides(p, bnglSource, modelId);
         const result = await evalObservableWithBng3({
           bnglSource,
           sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
           pattern,
           observableType,
-          ...(isRecord(p.parameterOverrides)
-            ? { parameterOverrides: p.parameterOverrides as Record<string, number> }
-            : {}),
-          ...(isRecord(p.speciesOverrides)
-            ? { speciesOverrides: p.speciesOverrides as Record<string, number> }
-            : {}),
+          ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+          ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+          ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
         });
         safePostMessage({ id, type: 'bng3_eval_observable_success', payload: result });
       } catch (error) {
@@ -1386,13 +1507,14 @@ if (typeof ctx.addEventListener === 'function') {
           const parameters = Array.isArray(p.parameters)
             ? (p.parameters as SessionParameterScanAxis[])
             : [];
+          const partitioned = resolvePartitionedWorkerOverrides(p, bnglSource, modelId);
           const result = await parameterScanWithBng3({
             bnglSource,
             sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
             parameters,
-            ...(isRecord(p.parameterOverrides)
-              ? { parameterOverrides: p.parameterOverrides as Record<string, number> }
-              : {}),
+            ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+            ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+            ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
             ...(p.mode === 'authored' || p.mode === 'one_phase'
               ? { mode: p.mode }
               : {}),
@@ -1425,15 +1547,15 @@ if (typeof ctx.addEventListener === 'function') {
         const outputFormat = p.outputFormat === 'json' || p.outputFormat === 'gml'
           ? p.outputFormat
           : undefined;
-        const parameterOverrides = isRecord(p.parameterOverrides)
-          ? (p.parameterOverrides as Record<string, number>)
-          : undefined;
+        const partitioned = resolvePartitionedWorkerOverrides(p, bnglSource, modelId);
         const text = await exportTextWithBng3({
           bnglSource,
           sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
           format,
           ...(outputFormat ? { outputFormat } : {}),
-          ...(parameterOverrides ? { parameterOverrides } : {}),
+          ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+          ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+          ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
         });
         safePostMessage({ id, type: 'bng3_export_text_success', payload: { format, text } });
       } catch (error) {
@@ -1453,19 +1575,14 @@ if (typeof ctx.addEventListener === 'function') {
         const bnglSource = extractBnglSource(p, undefined, modelId);
         if (!bnglSource) throw new Error('bng3_interchange_export requires original BNGL source');
         const format = String(p.format ?? 'sbml') as Bng3InterchangeExportFormat;
+        const partitioned = resolvePartitionedWorkerOverrides(p, bnglSource, modelId);
         const result = await bnglToExportWithBng3({
           bnglSource,
           sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'model.bngl',
           format,
-          parameterOverrides: isRecord(p.parameterOverrides)
-            ? (p.parameterOverrides as Record<string, number>)
-            : undefined,
-          speciesOverrides: isRecord(p.speciesOverrides)
-            ? (p.speciesOverrides as Record<string, number>)
-            : undefined,
-          compartmentOverrides: isRecord(p.compartmentOverrides)
-            ? (p.compartmentOverrides as Record<string, number>)
-            : undefined,
+          parameterOverrides: partitioned.parameterOverrides,
+          speciesOverrides: partitioned.speciesOverrides,
+          compartmentOverrides: partitioned.compartmentOverrides,
           options: isRecord(p.options) ? p.options : undefined,
         });
         safePostMessage({ id, type: 'bng3_interchange_export_success', payload: result });
@@ -1486,19 +1603,14 @@ if (typeof ctx.addEventListener === 'function') {
         if (!analysis) throw new Error('bng3_analyze requires analysis kind');
         const modelId = typeof p.modelId === 'number' ? p.modelId : undefined;
         const bnglSource = extractBnglSource(p, undefined, modelId);
+        const partitioned = resolvePartitionedWorkerOverrides(p, bnglSource, modelId);
         const result = await analyzeWithBng3({
           analysis,
           ...(bnglSource ? { bnglSource } : {}),
           sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'model.bngl',
-          parameterOverrides: isRecord(p.parameterOverrides)
-            ? (p.parameterOverrides as Record<string, number>)
-            : undefined,
-          speciesOverrides: isRecord(p.speciesOverrides)
-            ? (p.speciesOverrides as Record<string, number>)
-            : undefined,
-          compartmentOverrides: isRecord(p.compartmentOverrides)
-            ? (p.compartmentOverrides as Record<string, number>)
-            : undefined,
+          parameterOverrides: partitioned.parameterOverrides,
+          speciesOverrides: partitioned.speciesOverrides,
+          compartmentOverrides: partitioned.compartmentOverrides,
           options: isRecord(p.options) ? p.options : undefined,
         });
         safePostMessage({ id, type: 'bng3_analyze_success', payload: result });
@@ -1630,6 +1742,11 @@ if (typeof ctx.addEventListener === 'function') {
           modularity?: number;
           numConnectedComponents?: number;
           hubSpeciesIndices?: number[];
+          betweenness?: number[];
+          closeness?: number[];
+          pagerank?: number[];
+          localClustering?: number[];
+          communityIds?: number[];
         }>({
           analysis: 'network_metrics',
           options: {
@@ -1668,11 +1785,11 @@ if (typeof ctx.addEventListener === 'function') {
           inDegree,
           outDegree,
           hubNodeIndices: Array.isArray(bng3Metrics.hubSpeciesIndices) ? bng3Metrics.hubSpeciesIndices.map(Number) : [],
-          betweenness: [],
-          closeness: [],
-          pagerank: [],
-          localClustering: [],
-          communityIds: [],
+          betweenness: Array.isArray(bng3Metrics.betweenness) ? bng3Metrics.betweenness.map(Number) : [],
+          closeness: Array.isArray(bng3Metrics.closeness) ? bng3Metrics.closeness.map(Number) : [],
+          pagerank: Array.isArray(bng3Metrics.pagerank) ? bng3Metrics.pagerank.map(Number) : [],
+          localClustering: Array.isArray(bng3Metrics.localClustering) ? bng3Metrics.localClustering.map(Number) : [],
+          communityIds: Array.isArray(bng3Metrics.communityIds) ? bng3Metrics.communityIds.map(Number) : [],
           globalClustering: Number(bng3Metrics.globalClustering ?? 0),
           diameter: Number(bng3Metrics.diameter ?? 0),
           avgPathLength: Number(bng3Metrics.averageShortestPathLength ?? 0),

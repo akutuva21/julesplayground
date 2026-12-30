@@ -51,9 +51,16 @@ export interface RunActionsOptions {
   compartmentOverrides?: Record<string, number>;
   actions?: SessionUpdateAction[];
   mode?: 'authored' | 'one_phase';
-  phaseOptions?: FinitePhaseOptions;
+  phaseOptions?: FinitePhaseOptions | (Omit<FinitePhaseOptions, 'method'> & { method?: FinitePhaseOptions['method'] | 'nf' | 'nfsim' });
+  nfOptions?: {
+    utl?: number;
+    gml?: number;
+    equilibrate?: number;
+    engine?: 'auto' | 'nfnext' | 'nfcore';
+  };
   includeSpeciesData?: boolean;
   includeExpandedNetwork?: boolean;
+  includeFunctions?: boolean;
   recordFirings?: boolean;
   maxFiringEvents?: number;
   maxEvents?: number;
@@ -380,9 +387,7 @@ class BnglService {
       if (signal) {
         if (signal.aborted) {
           this.promises.delete(id);
-          this.markResponseAsIgnorable(id);
           cleanup();
-          this.sendCancel(id);
           reject(new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError'));
           return;
         }
@@ -528,9 +533,14 @@ class BnglService {
     options: SimulationOptions,
     requestOptions?: RequestOptions,
   ): Promise<Bng3SimulationResults> {
-    let resolvedSolver: ReturnType<typeof resolveSupportedFiniteSolver>;
+    const requestedMethod = options.method === 'nfsim' ? 'nf' : options.method;
+    const isNf = requestedMethod === 'nf';
+    let resolvedSolver: ReturnType<typeof resolveSupportedFiniteSolver> | undefined;
     try {
-      resolvedSolver = resolveSupportedFiniteSolver(options?.solver, options?.sparse);
+      assertSupportedSolver(options?.solver);
+      if (!isNf) {
+        resolvedSolver = resolveSupportedFiniteSolver(options?.solver, options?.sparse);
+      }
     } catch (err) {
       return Promise.reject(err);
     }
@@ -550,20 +560,39 @@ class BnglService {
         ),
       );
     }
+    const nfEngine = (options as SimulationOptions & { nfEngine?: 'auto' | 'nfnext' | 'nfcore' }).nfEngine;
     return this.runActions(bnglSource, {
       parameterOverrides,
       mode: 'one_phase',
       phaseOptions: {
-        method: (options.method === 'default' || !options.method ? 'ode' : options.method) as FinitePhaseOptions['method'],
-        solver: resolvedSolver,
+        method: (requestedMethod === 'default' || !requestedMethod ? 'ode' : requestedMethod),
+        ...(!isNf && resolvedSolver ? { solver: resolvedSolver } : {}),
         t_end: options.t_end ?? 100,
         n_steps: options.n_steps ?? 100,
         ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),
         ...(options.atol !== undefined ? { atol: options.atol } : {}),
+        ...(options.sparse !== undefined ? { sparse: options.sparse } : {}),
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
+        ...(options.steadyState !== undefined ? { steady_state: options.steadyState } : {}),
+        ...(options.steadyStateTolerance !== undefined ? { steady_state_tol: options.steadyStateTolerance } : {}),
+        ...(options.poplevel !== undefined ? { poplevel: options.poplevel } : {}),
+        ...(options.print_functions !== undefined ? { print_functions: options.print_functions } : {}),
       },
+      ...(isNf && (options.utl !== undefined || options.gml !== undefined || options.equilibrate !== undefined || nfEngine !== undefined)
+        ? {
+            nfOptions: {
+              ...(options.utl !== undefined ? { utl: options.utl } : {}),
+              ...(options.gml !== undefined ? { gml: options.gml } : {}),
+              ...(options.equilibrate !== undefined ? { equilibrate: options.equilibrate } : {}),
+              ...(nfEngine !== undefined ? { engine: nfEngine } : {}),
+            },
+          }
+        : {}),
       includeSpeciesData: options.includeSpeciesData ?? false,
       includeExpandedNetwork: options.includeExpandedNetwork ?? false,
+      ...(options.print_functions !== undefined ? { includeFunctions: options.print_functions } : {}),
+      ...(options.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
+      ...(options.maxSteps !== undefined ? { maxSimSteps: options.maxSteps } : {}),
     }, requestOptions);
   }
 
@@ -602,6 +631,16 @@ class BnglService {
     );
   }
 
+  /** Return the cached worker modelId only when it matches the requested BNGL source and active model. */
+  private resolveCachedModelIdForSource(bnglSource?: string): number | undefined {
+    if (typeof this.lastCachedModelId !== 'number') return undefined;
+    if (bnglSource !== undefined && bnglSource !== this.retainedSource) return undefined;
+    if (this.retainedModel && this.lastCachedModel && this.lastCachedModel !== this.retainedModel) {
+      return undefined;
+    }
+    return this.lastCachedModelId;
+  }
+
   public evalObservable(
     pattern: string,
     observableType: 'Molecules' | 'Species' = 'Molecules',
@@ -610,7 +649,7 @@ class BnglService {
     bnglSource?: string,
   ): Promise<SessionEvalObservableResponse> {
     const source = bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(bnglSource);
     return this.postMessage<SessionEvalObservableResponse>(
       'bng3_eval_observable' as WorkerRequest['type'],
       {
@@ -637,7 +676,7 @@ class BnglService {
       return Promise.reject(err);
     }
     const source = options.bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(options.bnglSource);
     return this.postMessage<Bng3ParameterScanResults>(
       'bng3_parameter_scan' as WorkerRequest['type'],
       {
@@ -661,7 +700,7 @@ class BnglService {
     bnglSource?: string,
   ): Promise<{ format: SessionTextExportFormat; text: string }> {
     const source = bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(bnglSource);
     const outputFormat = requestOptions?.outputFormat;
     const parameterOverrides = requestOptions?.parameterOverrides ?? this.getParameterOverridesForSource(source);
     return this.postMessage<{ format: SessionTextExportFormat; text: string }>(
@@ -693,7 +732,7 @@ class BnglService {
     requestOptions?: RequestOptions,
   ): Promise<Bng3InterchangeExportResult> {
     const source = options?.bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(options?.bnglSource);
     return this.postMessage<Bng3InterchangeExportResult>(
       'bng3_interchange_export' as WorkerRequest['type'],
       {
@@ -726,7 +765,7 @@ class BnglService {
     requestOptions?: RequestOptions,
   ): Promise<Bng3AnalyzeResult<TResult>> {
     const source = options?.bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(options?.bnglSource);
     return this.postMessage<Bng3AnalyzeResult<TResult>>(
       'bng3_analyze' as WorkerRequest['type'],
       {
@@ -824,10 +863,24 @@ class BnglService {
     const previousPromise = this.lastCachedModelPromise;
     const previousId = this.lastCachedModelId;
     const cacheRequestId = ++this.modelCacheRequestId;
+    if (!this.terminated && !this.worker && typeof Worker !== 'undefined') {
+      this.initWorker();
+    }
+    const targetWorker = this.worker;
     this.lastCachedModel = model;
     this.lastCachedModelRevision = model.cacheRevision;
 
+    const assertSameWorkerInstance = () => {
+      if (this.terminated) {
+        throw new Error('Worker has been terminated');
+      }
+      if (targetWorker !== undefined && this.worker !== targetWorker) {
+        throw new Error('Worker was restarted during model preparation');
+      }
+    };
+
     const cachePromise = (async () => {
+      assertSameWorkerInstance();
       let modelIdToRelease = previousId;
       if (previousPromise) {
         try {
@@ -837,6 +890,8 @@ class BnglService {
         }
       }
 
+      assertSameWorkerInstance();
+
       if (typeof modelIdToRelease === 'number') {
         try {
           await this.postMessage<{ modelId: number }>(
@@ -845,9 +900,12 @@ class BnglService {
             { description: 'Release cached model' },
           );
         } catch (error) {
+          assertSameWorkerInstance();
           console.warn('[BnglService] Failed to release previous cached model', modelIdToRelease, error);
         }
       }
+
+      assertSameWorkerInstance();
 
       const source = this.resolveModelSource(model);
       const cachePayload = source !== undefined ? { model, source } : { model };

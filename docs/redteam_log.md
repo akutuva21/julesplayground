@@ -386,6 +386,40 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
   - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
   - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
 
+---
+
+## 2026-12-30
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-30` (base: `fix/daily-redteam-2026-12-29`, previous stacked PR: `#1244`; deduplicated against all open PRs `#1215`–`#1247`)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-28 and 2026-12-29):
+  1. **Lane 1 — WASM Solver & WebWorker Lifecycle** (`services/bnglWorker.ts`, `services/bnglService.ts`, `services/BnglWorkerPool.ts`, `services/bng3Loader.ts`, `services/workerResultTransport.ts`)
+- **Verified Fixes (4)**:
+  1. **Discarded BNG3 per-node centrality and community vectors in `analyse_network`** (`services/bnglWorker.ts`; regression test: `tests/services/workerNetworkMetrics.spec.ts`):
+     - `analyse_network` requested `network_metrics` with `compute_centrality: true` from `bng3_interchange.wasm`, which computes and returns `betweenness`, `closeness`, `pagerank`, `localClustering`, and `communityIds`, yet `services/bnglWorker.ts` hardcoded all five arrays to `[]`. As a result, `NetworkAnalysisTab` hid per-node centrality/community columns (`hasPerNodeCentrality` always `false`), broke default `pagerank` sorting, and exported all-zero centrality/community columns.
+     - Extended the `bng3Metrics` type and mapped all five vectors safely into `IgraphAnalysisResult`, verified against exact analytical graph centrality values on undirected triangle+tail and disconnected graphs.
+  2. **Zero-row Auto-mode simulations for models with non-simulate authored actions** (`services/bnglWorker.ts`; regression test: `tests/services/workerAutoNonSimulateActions.spec.ts`):
+     - When a valid BNGL model contained non-simulate actions (such as `generate_network({overwrite=>1})` or `generate_network` + `setParameter`) without any `simulate*` action (`phases.length === 0`), running in Auto mode (`method: 'default'`) set `hasAuthoredActions = true` (`mode: 'authored'`), causing `bng3_finite` to execute only the non-simulate actions and return `0` trajectory rows (`data: []`).
+     - Gated `hasMultiStageProtocol` and the `phases.length === 0` authored-mode fallback on `hasAuthoredSimulateAction` (`phases.length > 0 || actions.some(/^simulate(?:_|$)/i)`), so non-simulate action models run `mode: 'one_phase'` and return full trajectories.
+  3. **Persistent-session `compartment_overrides` leak, unpartitioned overrides across BNG3 worker endpoints, and silent zero-row NFsim `run_actions` routing** (`services/bnglWorker.ts`, `services/bnglService.ts`; regression test: `tests/services/workerOverridesAndNfRouting.spec.ts`):
+     - `runWithPersistentSession` applied `compartment_overrides` via `sessionUpdate`, while subsequent runs only invoked `resetParameters`/`resetConcentrations` (which do not restore compartment volumes), permanently leaking overridden compartment sizes across subsequent runs on the same cached model. Isolated runs carrying `compartmentOverrides` into one-shot `runFiniteActionsWithBng3` sessions.
+     - `run_actions`, `bng3_eval_observable`, `bng3_parameter_scan`, `bng3_export_text`, `bng3_interchange_export`, and `bng3_analyze` passed `parameterOverrides` straight to BNG3 without calling `partitionModelOverrides` (crashing with `[OVERRIDE_ERROR] Unknown parameter override` on seed-species or compartment overrides) and dropped explicit `speciesOverrides`/`compartmentOverrides` on several endpoints. Added `resolvePartitionedWorkerOverrides` and routed all three buckets across all six handlers while still failing loudly on genuinely unknown override keys.
+     - `BnglService.simulateWithSourceOverrides` (when `bnglSource !== retainedSource`) cast `method: 'nf'` onto `FinitePhaseOptions` and dropped finite/NF options, causing `bng3_finite` to return `0` rows silently. Routed `one_phase` `method: 'nf' | 'nfsim'` in `run_actions` through `runNfWithBng3` with partitioned overrides and forwarded the full option set from `simulateWithSourceOverrides`.
+  4. **`BnglService.prepareModel` cache leak across worker restarts, stale `modelId` propagation, and `BnglWorkerPool` sweep/ensemble fail-fast & `workerIdx` initialization** (`services/bnglService.ts`, `services/BnglWorkerPool.ts`; regression test: `tests/services/workerLifecycleAndPoolResilience.spec.ts`):
+     - When `restart()` fired while `prepareModel` awaited `release_model`, the `try/catch` swallowed `'Restarting'` and posted a leaked `cache_model` onto the newly spawned worker; `evalObservable`, `parameterScan`, `exportText`, `interchangeExport`, and `analyze` also sent stale `lastCachedModelId` after `parse()` or alongside an explicit different `bnglSource`, and pre-aborted signals in `postMessage` sent spurious `cancel` messages. Guarded `prepareModel` against worker-instance changes (`targetWorker !== this.worker`) and gated `modelId` propagation via `resolveCachedModelIdForSource`.
+     - `BnglWorkerPool.runParameterSweep` and `runBoundedEnsembleTasks` continued dispatching all remaining queued points on sibling workers after one worker failed; `simulate(model, options, workerIdx)` failed with `'Worker is not initialized'` when `workerIdx >= this.workers.length`; and `withPreparedModels` attempted `release_model` on already-replaced dead workers. Added shared fail-fast stop flags (preserving in-flight settle before `release_model`), range-checked lazy initialization up to `workerIdx + 1`, and skipped dead/replaced workers during cleanup.
+- **Probed Clean**:
+  - `mapParameterScanResponse` 2D grid indexing (`grid[obs][yi][xi]`) verified against direct BNG3 evaluations on asymmetric `3x2` scan (`a * 1 + b * 100`).
+  - `Bng3WorkerSessionManager` `resetParameters` restoration of parameter-driven compartment sizes (`V_cell`) and `authored` -> `one_phase` transitions on the same persistent session.
+  - `normalizeBnglSourceForFiniteOnePhase` when `setParameter` precedes `simulate(...)` (BNG3 honors overridden `phase_options.t_end`/`n_steps`).
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors across all 7 modified/added `.ts` files)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched)
+  - `npm run test:fast`: PASS (151/151 files, 1,221/1,221 tests)
+  - `npm run test:full:safe`: PASS (114/114 files, 997/997 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1 in Chromium)
+
 
 
 

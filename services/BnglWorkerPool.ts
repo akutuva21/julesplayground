@@ -375,7 +375,16 @@ export class BnglWorkerPool {
      */
     async simulate(model: BNGLModel, options: SimulationOptions, workerIdx?: number): Promise<SimulationResults> {
         assertSupportedSolver(options?.solver);
-        if (!this.isInitialized) await this.initialize(1);
+        if (workerIdx !== undefined) {
+            if (!Number.isInteger(workerIdx) || workerIdx < 0 || workerIdx >= this.poolSize) {
+                throw new RangeError(`Worker index ${workerIdx} out of range (poolSize=${this.poolSize})`);
+            }
+            if (this.workers.length <= workerIdx) {
+                await this.initialize(workerIdx + 1);
+            }
+        } else if (!this.isInitialized) {
+            await this.initialize(1);
+        }
 
         const idx = workerIdx ?? (this.nextWorkerIdx++ % this.workers.length);
         const worker = this.workers[idx];
@@ -534,19 +543,25 @@ export class BnglWorkerPool {
             const results = new Array<SimulationResults>(overrides.length);
             let nextIndex = 0;
             let completed = 0;
+            let hasFailure = false;
             const settled = await Promise.allSettled(workers.map(async (worker, workerIndex) => {
-                while (nextIndex < overrides.length) {
+                while (!hasFailure && nextIndex < overrides.length) {
                     if (signal?.aborted) {
                         throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
                     }
                     const jobIndex = nextIndex++;
-                    results[jobIndex] = await this.simulateCachedOnWorker(
-                        worker,
-                        modelIds[workerIndex],
-                        options,
-                        overrides[jobIndex],
-                        signal,
-                    );
+                    try {
+                        results[jobIndex] = await this.simulateCachedOnWorker(
+                            worker,
+                            modelIds[workerIndex],
+                            options,
+                            overrides[jobIndex],
+                            signal,
+                        );
+                    } catch (err) {
+                        hasFailure = true;
+                        throw err;
+                    }
                     onProgress?.(++completed);
                 }
             }));
@@ -576,7 +591,7 @@ export class BnglWorkerPool {
             // A worker busy in synchronous WASM may never read cache or release messages.
             if (!signal?.aborted) {
                 const releases = await Promise.allSettled(preparation.map((entry, index) =>
-                    entry.status === 'fulfilled'
+                    entry.status === 'fulfilled' && this.workers[index] === workers[index]
                         ? this.releaseModelOnWorker(workers[index], entry.value, signal)
                         : undefined,
                 ));
@@ -603,6 +618,7 @@ export class BnglWorkerPool {
         runTask: (workerIdx: number, taskIdx: number) => Promise<void>
     ): Promise<void> {
         const workerCount = workers.length;
+        let hasFailure = false;
         const workerLoops = workers.map(async (_worker, workerIdx) => {
             // Each worker already completed its corresponding initial-wave task.
             // Continue the same modulo assignment while awaiting every request
@@ -610,8 +626,13 @@ export class BnglWorkerPool {
             const firstTaskIdx = workerIdx < initialWaveCount
                 ? workerIdx + workerCount
                 : workerIdx;
-            for (let taskIdx = firstTaskIdx; taskIdx < count; taskIdx += workerCount) {
-                await runTask(workerIdx, taskIdx);
+            for (let taskIdx = firstTaskIdx; !hasFailure && taskIdx < count; taskIdx += workerCount) {
+                try {
+                    await runTask(workerIdx, taskIdx);
+                } catch (err) {
+                    hasFailure = true;
+                    throw err;
+                }
             }
         });
 
