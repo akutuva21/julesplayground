@@ -481,7 +481,7 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     const indraTab = within(container).getByRole('tab', { name: 'INDRA NLP' });
     fireEvent.click(indraTab);
 
-    const lineCount = within(container).getByText('No code generated');
+    const lineCount = await within(container).findByText('No code generated');
     expect(lineCount.className).toContain('text-slate-600');
     expect(lineCount.className).not.toContain('text-slate-400');
 
@@ -729,10 +729,13 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(source).toContain("fill: 'currentColor'");
   });
 
-  it('uses theme-aware currentColor SVG fills in SteadyStateTab', () => {
-    const source = readFileSync(resolve(process.cwd(), 'components/tabs/SteadyStateTab.tsx'), 'utf8');
-    expect(source).not.toContain("fill: '#334155'");
-    expect(source).toContain("fill: 'currentColor'");
+  it('uses theme-aware currentColor SVG fills and dark-safe tooltip in SteadyStateBarChart', () => {
+    const chartSource = readFileSync(resolve(process.cwd(), 'components/charts/SteadyStateBarChart.tsx'), 'utf8');
+    expect(chartSource).not.toContain("fill: '#334155'");
+    expect(chartSource).toContain("fill: 'currentColor'");
+    expect(chartSource).toContain('dark:bg-slate-800');
+    expect(chartSource).toContain('dark:text-slate-100');
+    expect(chartSource).toContain('content={<SteadyStateTooltip />}');
   });
 
   it('maintains valid heading hierarchy without skipped h4 headings in TrajectoryExplorerTab', () => {
@@ -966,6 +969,7 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     for (const relPath of [
       'components/tabs/ABCSMCTab.tsx',
       'components/tabs/ProfileLikelihoodTab.tsx',
+      'components/tabs/SteadyStateTab.tsx',
     ]) {
       const source = readFileSync(resolve(process.cwd(), relPath), 'utf8');
       expect(source).not.toMatch(/from\s+['"]recharts['"]/);
@@ -974,12 +978,14 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     }
     for (const relPath of [
       'components/tabs/VerificationTab.tsx',
-      'components/tabs/SteadyStateTab.tsx',
     ]) {
       const source = readFileSync(resolve(process.cwd(), relPath), 'utf8');
       expect(source).not.toMatch(/import\s+\{[^}]*\}\s+from\s+['"]\.\.\/\.\.\/services\/resultsExport['"]/);
       expect(source).toContain("await import('../../services/resultsExport')");
     }
+    const designerSource = readFileSync(resolve(process.cwd(), 'components/DesignerPanelContent.tsx'), 'utf8');
+    expect(designerSource).toContain("import('./DesignerIndraPanel')");
+    expect(designerSource).not.toContain("import('../services/indra')");
   });
 
   it('uses WCAG AA contrast in VerificationTab badges and ABCSMCTab dark-mode particle pill/headings', () => {
