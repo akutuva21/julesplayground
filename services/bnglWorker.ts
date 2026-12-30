@@ -1630,6 +1630,11 @@ if (typeof ctx.addEventListener === 'function') {
           modularity?: number;
           numConnectedComponents?: number;
           hubSpeciesIndices?: number[];
+          betweenness?: number[];
+          closeness?: number[];
+          pagerank?: number[];
+          localClustering?: number[];
+          communityIds?: number[];
         }>({
           analysis: 'network_metrics',
           options: {
@@ -1668,11 +1673,11 @@ if (typeof ctx.addEventListener === 'function') {
           inDegree,
           outDegree,
           hubNodeIndices: Array.isArray(bng3Metrics.hubSpeciesIndices) ? bng3Metrics.hubSpeciesIndices.map(Number) : [],
-          betweenness: [],
-          closeness: [],
-          pagerank: [],
-          localClustering: [],
-          communityIds: [],
+          betweenness: Array.isArray(bng3Metrics.betweenness) ? bng3Metrics.betweenness.map(Number) : [],
+          closeness: Array.isArray(bng3Metrics.closeness) ? bng3Metrics.closeness.map(Number) : [],
+          pagerank: Array.isArray(bng3Metrics.pagerank) ? bng3Metrics.pagerank.map(Number) : [],
+          localClustering: Array.isArray(bng3Metrics.localClustering) ? bng3Metrics.localClustering.map(Number) : [],
+          communityIds: Array.isArray(bng3Metrics.communityIds) ? bng3Metrics.communityIds.map(Number) : [],
           globalClustering: Number(bng3Metrics.globalClustering ?? 0),
           diameter: Number(bng3Metrics.diameter ?? 0),
           avgPathLength: Number(bng3Metrics.averageShortestPathLength ?? 0),
