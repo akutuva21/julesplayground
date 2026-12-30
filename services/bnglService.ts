@@ -387,9 +387,7 @@ class BnglService {
       if (signal) {
         if (signal.aborted) {
           this.promises.delete(id);
-          this.markResponseAsIgnorable(id);
           cleanup();
-          this.sendCancel(id);
           reject(new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError'));
           return;
         }
@@ -633,6 +631,16 @@ class BnglService {
     );
   }
 
+  /** Return the cached worker modelId only when it matches the requested BNGL source and active model. */
+  private resolveCachedModelIdForSource(bnglSource?: string): number | undefined {
+    if (typeof this.lastCachedModelId !== 'number') return undefined;
+    if (bnglSource !== undefined && bnglSource !== this.retainedSource) return undefined;
+    if (this.retainedModel && this.lastCachedModel && this.lastCachedModel !== this.retainedModel) {
+      return undefined;
+    }
+    return this.lastCachedModelId;
+  }
+
   public evalObservable(
     pattern: string,
     observableType: 'Molecules' | 'Species' = 'Molecules',
@@ -641,7 +649,7 @@ class BnglService {
     bnglSource?: string,
   ): Promise<SessionEvalObservableResponse> {
     const source = bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(bnglSource);
     return this.postMessage<SessionEvalObservableResponse>(
       'bng3_eval_observable' as WorkerRequest['type'],
       {
@@ -668,7 +676,7 @@ class BnglService {
       return Promise.reject(err);
     }
     const source = options.bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(options.bnglSource);
     return this.postMessage<Bng3ParameterScanResults>(
       'bng3_parameter_scan' as WorkerRequest['type'],
       {
@@ -692,7 +700,7 @@ class BnglService {
     bnglSource?: string,
   ): Promise<{ format: SessionTextExportFormat; text: string }> {
     const source = bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(bnglSource);
     const outputFormat = requestOptions?.outputFormat;
     const parameterOverrides = requestOptions?.parameterOverrides ?? this.getParameterOverridesForSource(source);
     return this.postMessage<{ format: SessionTextExportFormat; text: string }>(
@@ -724,7 +732,7 @@ class BnglService {
     requestOptions?: RequestOptions,
   ): Promise<Bng3InterchangeExportResult> {
     const source = options?.bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(options?.bnglSource);
     return this.postMessage<Bng3InterchangeExportResult>(
       'bng3_interchange_export' as WorkerRequest['type'],
       {
@@ -757,7 +765,7 @@ class BnglService {
     requestOptions?: RequestOptions,
   ): Promise<Bng3AnalyzeResult<TResult>> {
     const source = options?.bnglSource ?? this.retainedSource;
-    const modelId = this.lastCachedModelId;
+    const modelId = this.resolveCachedModelIdForSource(options?.bnglSource);
     return this.postMessage<Bng3AnalyzeResult<TResult>>(
       'bng3_analyze' as WorkerRequest['type'],
       {
@@ -855,10 +863,24 @@ class BnglService {
     const previousPromise = this.lastCachedModelPromise;
     const previousId = this.lastCachedModelId;
     const cacheRequestId = ++this.modelCacheRequestId;
+    if (!this.terminated && !this.worker && typeof Worker !== 'undefined') {
+      this.initWorker();
+    }
+    const targetWorker = this.worker;
     this.lastCachedModel = model;
     this.lastCachedModelRevision = model.cacheRevision;
 
+    const assertSameWorkerInstance = () => {
+      if (this.terminated) {
+        throw new Error('Worker has been terminated');
+      }
+      if (targetWorker !== undefined && this.worker !== targetWorker) {
+        throw new Error('Worker was restarted during model preparation');
+      }
+    };
+
     const cachePromise = (async () => {
+      assertSameWorkerInstance();
       let modelIdToRelease = previousId;
       if (previousPromise) {
         try {
@@ -868,6 +890,8 @@ class BnglService {
         }
       }
 
+      assertSameWorkerInstance();
+
       if (typeof modelIdToRelease === 'number') {
         try {
           await this.postMessage<{ modelId: number }>(
@@ -876,9 +900,12 @@ class BnglService {
             { description: 'Release cached model' },
           );
         } catch (error) {
+          assertSameWorkerInstance();
           console.warn('[BnglService] Failed to release previous cached model', modelIdToRelease, error);
         }
       }
+
+      assertSameWorkerInstance();
 
       const source = this.resolveModelSource(model);
       const cachePayload = source !== undefined ? { model, source } : { model };
