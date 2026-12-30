@@ -1,8 +1,6 @@
 import React, { Suspense, lazy, useState } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
-import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
-import { bnglService } from '../services/bnglService';
 import { getSeedParameters } from '../services/bngl/seedParameters';
 import { getLoadedExpressionMath, loadExpressionMath } from '../services/bngl/expressionEvaluatorCache';
 import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
@@ -269,121 +267,6 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
 
   // Map activeTab to a group for UI highlighting
   const isAnalysisTab = (activeTab >= 2 && activeTab <= 9) || activeTab >= 11;
-
-  const [localInfluenceGraphState, setLocalInfluenceGraphState] = useState<{
-    key: string;
-    data: InfluenceGraphData;
-  } | null>(null);
-
-  const localInfluenceKey =
-    activeTab === 1 && networkViewMode === 'influence' && model && reactionRules.length > 0
-      ? `${modelIdentity}:${reactionRules.length}`
-      : null;
-
-  React.useEffect(() => {
-    if (!localInfluenceKey) return;
-    let cancelled = false;
-    void Promise.all([
-      import('../services/visualization/buildRuleOverlays'),
-      import('../services/visualization/computeInfluence'),
-    ])
-      .then(([{ buildRuleOverlays }, { computeInfluenceGraph }]) => {
-        if (cancelled) return;
-        const overlays = buildRuleOverlays(reactionRules);
-        setLocalInfluenceGraphState({
-          key: localInfluenceKey,
-          data: computeInfluenceGraph(overlays, reactionRules),
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setLocalInfluenceGraphState(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [localInfluenceKey, reactionRules]);
-
-  const localInfluenceGraphData: InfluenceGraphData =
-    localInfluenceKey && localInfluenceGraphState?.key === localInfluenceKey
-      ? localInfluenceGraphState.data
-      : { nodes: [], edges: [] };
-
-  const influenceRequestKey =
-    activeTab === 1 && networkViewMode === 'influence' && model && bnglCode
-      ? `${modelIdentity}:${bnglCode.length}:${reactionRules.length}`
-      : null;
-  const [bng3InfluenceGraphState, setBng3InfluenceGraphState] = useState<{
-    key: string;
-    data: InfluenceGraphData;
-  } | null>(null);
-
-  React.useEffect(() => {
-    if (
-      !influenceRequestKey ||
-      !bnglCode ||
-      typeof Worker === 'undefined' ||
-      typeof bnglService?.exportText !== 'function'
-    ) {
-      return;
-    }
-    let cancelled = false;
-    void bnglService
-      .exportText('rinf', { outputFormat: 'json', description: 'BNG3 Rule Influence Graph' }, bnglCode)
-      .then(({ text }) => {
-        if (cancelled || !text.trim()) return;
-        const raw = JSON.parse(text) as {
-          nodes?: Array<{ id: number; label?: string }>;
-          edges?: Array<{ sourceRule?: number; targetRule?: number; source?: number; target?: number; mediatingSpecies?: string }>;
-        };
-        if (!Array.isArray(raw?.nodes) || !Array.isArray(raw?.edges)) return;
-        const nodes = raw.nodes.map((n, idx) => {
-          const ruleIndex = Number(n.id ?? idx);
-          const rule = reactionRules[ruleIndex];
-          const expr = rule
-            ? `${(rule.reactants ?? []).join(' + ') || '0'} -> ${(rule.products ?? []).join(' + ') || '0'}`
-            : String(n.label ?? `Rule_${ruleIndex + 1}`);
-          return {
-            ruleIndex,
-            ruleName: String(n.label ?? rule?.name ?? `Rule_${ruleIndex + 1}`),
-            ruleExpression: expr,
-          };
-        });
-        const grouped = new Map<string, InfluenceEdge>();
-        for (const e of raw.edges) {
-          const sourceRuleIndex = Number(e.sourceRule ?? e.source ?? 0);
-          const targetRuleIndex = Number(e.targetRule ?? e.target ?? 0);
-          const key = `${sourceRuleIndex}->${targetRuleIndex}`;
-          const reason = e.mediatingSpecies ? `Mediating species: ${e.mediatingSpecies}` : 'Rule influence';
-          const existing = grouped.get(key);
-          if (existing) {
-            if (!existing.reasons.includes(reason)) existing.reasons.push(reason);
-          } else {
-            grouped.set(key, {
-              sourceRuleIndex,
-              targetRuleIndex,
-              activation: 1,
-              inhibition: -1,
-              reasons: [reason],
-            });
-          }
-        }
-        setBng3InfluenceGraphState({
-          key: influenceRequestKey,
-          data: { nodes, edges: Array.from(grouped.values()) },
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setBng3InfluenceGraphState(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [influenceRequestKey, bnglCode, reactionRules]);
-
-  const influenceGraphData =
-    influenceRequestKey && bng3InfluenceGraphState?.key === influenceRequestKey
-      ? bng3InfluenceGraphState.data
-      : localInfluenceGraphData;
 
   React.useEffect(() => {
     if (!results) return;
@@ -660,7 +543,6 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             onRestoreVersion={onRestoreVersion}
             selectedRuleId={selectedRuleId}
             setSelectedRuleId={setSelectedRuleId}
-            influenceGraphData={influenceGraphData}
           />
         )}
 
