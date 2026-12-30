@@ -454,3 +454,48 @@ Nine focused Vitest checks (six failed before changes), type-check, changed-file
 - `npm run build:quick && npm run build:verify`: PASS.
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS.
 - Rebuilt local preview Playwright reproducer (`1280x800`): PASS across all 4 fixes (`0` `pageerror`s).
+
+---
+
+## 2026-12-30 — Exploratory Live-Site Audit & Fixes
+
+- **Target:** `https://ruleworld.github.io/bngplayground/`, viewport `1280x800` (Explorer closed and open — `0px` horizontal overflow, `0` clipped buttons).
+- **Stacked base & deduplication:** Stacked on `#1245` (`fix/live-audit-2026-12-29`); inspected all 28 open PRs (`#1215`–`#1248`) to avoid duplicate fixes or cross-PR file conflicts, and reproduced every finding on a freshly built local preview of `origin/fix/live-audit-2026-12-29` before fixing.
+- **Random models tested (seeded `2026-12-30-d0876596c173`):**
+  - Default `AB` (ODE, plus careless empty/broken-syntax editor abuse, all 6 Editor exports verified: `AB.bngl`, `AB.sbml`, `AB.sedml`, `AB.omex`, `AB.net`, `AB.ode`, Current View ZIP verified with `jszip` containing 201 rows, Jupyter Notebook `model_analysis.ipynb` with 20 cells verified)
+  - `Compartment Endocytosis` (*Feature Demos & NFsim* — compartmental ODE; simulation completed, export ZIP verified via `jszip` with 201 CSV rows)
+  - `Faeder 2003` (*Published / Immunology / Signaling* — ODE; simulation completed; also verified live-only gallery search mismatch already fixed on stacked base `#1225`)
+  - `Organelle Transport` (*Tutorials* — ODE; Full Result ZIP verified via `jszip` containing `observables.gdat` and `species.csv` with 1,001 rows each, `manifest.json`, `analysis/settings.json`, `model.bngl`)
+  - Custom edge-case models for `=` parameter assignments (`ka = 0.01`), arithmetic expression parameters (`k_expr 2*ka`), zero-valued parameters (`k_zero 0`), and 0-parameter models
+- **Controls & tabs exercised:**
+  - **Header & modals:** Code / Designer Mode (`Local Grammar`, `INDRA NLP`, `INDRA Database` tabs), Explorer toggle, inline rename (blank + custom), Share modal + Copy, BNGL Syntax Guide modal, About modal, Theme toggle, Hide Editor / Expand Visualization / Split restore.
+  - **Editor toolbar & exports:** Models gallery (category tabs + roulette + gibberish search), Load (`Local file (BNGL / SBML)` + `Import from BioModels...`), Export (`BNGL`, `SBML`, `SED-ML`, `OMEX`, `NET`, `ODE`), Format, Parse, Run, Simulation Options popover, Parameter Sliders.
+  - **Time Courses & Network:** Series toggle, All, Search filter, X/Y Linear/Log scale toggles, Custom Expressions, Reset View, Results Export ZIP; all 5 Network subtabs (`Contact Map`, `Regulatory`, `Rules`, `Influence`, `Analysis`).
+  - **All 18 Analysis dropdown tabs (pre- and post-simulation + bad-input probes):** Parameter Scan (Log scale + negative bound check), Local Sensitivity (FIM), Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State (`Run to Steady State`), Bifurcation Analysis (inverted bounds + negative steps), Temporal Info Theory, Trajectory Explorer (3-run ensemble), Flux Analysis, Rule Cartoons, What-If Compare, Verification, Model Explorer (`umap.html` iframe + `LOAD_MODEL` postMessage), Jupyter Export (`.ipynb` download verified), Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Opened Explorer (`0px` horizontal overflow at `1280x800`), created Browser Project (`AuditProjDec30`), created `extra.bngl`, tested project export/close/recent round-trip.
+
+### Findings Reproduced on Base and Fixed in This PR
+
+1. **[HIGH / Scientific Corruption & UX] `Parameter Sliders` corrupts expression parameters, drops BNG2 `=`/indexed parameters, freezes stale sliders across model switches, and renders a blank panel on 0-parameter models (`src/utils/bnglManipulation.ts`, `components/ParameterPanel.tsx`)**
+   - **Repro:** Load a model containing `ka = 0.01`, `k_expr 2*ka`, and `k_zero 0` → open `Parameter Sliders`. `ka = 0.01` is silently missing; `k_expr 2*ka` is misparsed by `parseFloat` as `2` and dragging the slider rewrites the line to `k_expr 6.325*ka` while displaying `6.325`; `k_zero` uses range `[-1, 1]` allowing negative rates; dragging without a subsequent `pointerup` leaves stale sliders stuck after switching to a 0-parameter model (and when empty, `ParameterPanel` returned `null` showing a blank strip with no explanation and had no Reset button).
+   - **Fix:** Replaced whitespace-only `parseFloat` parsing in `src/utils/bnglManipulation.ts` with a strict numeric-literal matcher supporting optional leading integer indices, `=` assignments, and `#` comments while skipping arithmetic expressions (`countNonNumericParameters` tracks omitted formula parameters). Delegated `ParameterPanel` writes to `updateParameterInCode`, tracked `lastEmittedCodeRef` so external model switches always resync cleanly without losing mid-drag echo anchoring, constrained zero-valued parameters to `[0, 1]` (and fixed negative initial-value bound ordering), added a one-click `Reset sliders` button, and added `role="status"` beginner guidance when no numeric sliders exist.
+2. **[HIGH / Data Loss & Binary Corruption] Local file upload (`Load -> Local file`) blindly overwrites the active model with unsupported, binary, or empty files (`components/EditorPanel.tsx`)**
+   - **Repro:** Click `Load` → `Local file (BNGL / SBML)` and choose a binary file (e.g., `diagram.png` via "All Files") or an empty/whitespace-only `.bngl` file. `handleFileChange` blindly calls `reader.readAsText()`, replacing the user's working BNGL code with binary garbage (`PNG\r\n\u001a\r\n\u0000...`) or whitespace, wiping the model name, and triggering cryptic ANTLR token errors; `FileReader.onerror` was unhandled.
+   - **Fix:** Added extension (`.bngl`, `.sbml`, `.xml`), empty-file, `5 MB` size, NUL-byte binary, whitespace-only, and `FileReader.onerror` guards in `components/EditorPanel.tsx`, displaying a dismissible inline `role="alert"` banner while keeping the user's current model intact.
+3. **[HIGH / Beginner UX & Blocking Dialog] `Jupyter Export` allows downloading broken empty notebooks on whitespace-only input, lacks disabled-button guidance, and uses blocking `window.alert()` (`components/tabs/JupyterExportTab.tsx`)**
+   - **Repro:** Enter whitespace (`"   \n  "`) in the editor → `Parse` → open `Analysis -> Jupyter Export`. `Download Analysis Notebook (.ipynb)` remains enabled and downloads a broken `model_analysis.ipynb` with empty BNGL; when truly empty, the disabled button has `title={null}` and zero guidance; export failures invoke blocking `window.alert('Failed to generate notebook. check console for details.')`; punctuation-only model names (`"!!!"`) produce `____analysis.ipynb`.
+   - **Fix:** Gated export on `bnglCode.trim().length > 0` with a clear `title` tooltip and inline `role="status"` guidance, sanitized model filename slugs with `'model'` fallback, replaced `window.alert()` with inline `role="alert"` errors, and added inline download confirmation.
+4. **[HIGH / Unhandled Rejection & Silent Dead Click] `Model Explorer` throws uncaught `pageerror`s on fetch failure, silently drops unknown model IDs, and lacks stale-request cancellation (`components/tabs/ModelExplorerTab.tsx`)**
+   - **Repro:** Open `Analysis -> Model Explorer` and trigger `LOAD_MODEL` for an unknown ID (silent dead click with zero UI feedback) or with an unreachable RuleHub URL (uncaught promise rejection `pageerror`: `RuleHub model "Faeder_2003" could not be fetched...`).
+   - **Fix:** Wrapped catalog lookup and `loadModelCode` in `try/catch` with monotonic `requestIdRef` cancellation and unmount guards, surfacing a dismissible inline `role="alert"` on lookup/fetch errors and a `role="status"` loading indicator while fetching; also replaced the effect-driven `setIframeUrl` with `useMemo` (clearing the `react-hooks/set-state-in-effect` ESLint error).
+
+### Verification
+
+- Added focused regression suite `tests/ui/LiveAuditUxAndResilience20261230.spec.tsx` (7 tests covering all 4 fixes).
+- `npm run type-check`: PASS (0 errors).
+- Changed-file `npx eslint`: PASS (0 errors across all 6 modified/added `.ts`/`.tsx` files).
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched).
+- `npm run test:fast`: PASS (`137/137` files, `1,209/1,209` tests).
+- `npm run build:quick && npm run build:verify`: PASS (`103` dist JS chunks, `7` BNG3 WASM artifacts, `0` legacy).
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1` in Chromium).
+- Rebuilt local preview Playwright reproducer (`1280x800`): PASS across all 4 fixes (`0` `pageerror`s).

@@ -1,38 +1,61 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { parseParameters, type Parameter } from '../src/utils/bnglManipulation';
+import {
+  countNonNumericParameters,
+  parseParameters,
+  updateParameterInCode,
+  type Parameter,
+} from '../src/utils/bnglManipulation';
 
 interface ParameterPanelProps {
   code: string;
   onCodeChange: (newCode: string, options?: { immediate?: boolean }) => void;
 }
 
-
-// Helper to check if a line is inside parameter block
-// and extract parameter info
-
-
-
-
 interface LocalParameterState extends Parameter {
   initialValue: number; // The "anchor" value when the slider initialized
-  sliderValue: number;  // The position of the slider (-1 to +1)
+  sliderValue: number;  // Slider position: [-1, 1] for non-zero params, [0, 1] for zero params
+}
+
+function computeSliderValue(initialValue: number, sliderPos: number): number {
+  if (initialValue === 0) {
+    return Number(Math.max(0, sliderPos).toPrecision(4));
+  }
+  const exponent = initialValue < 0 ? -sliderPos : sliderPos;
+  return Number((initialValue * Math.pow(10, exponent)).toPrecision(4));
+}
+
+function formatBoundLabel(initialValue: number, side: 'min' | 'max'): string {
+  if (initialValue === 0) {
+    return side === 'min' ? '0' : '1';
+  }
+  if (initialValue < 0) {
+    return (side === 'min' ? initialValue * 10 : initialValue / 10).toPrecision(2);
+  }
+  return (side === 'min' ? initialValue / 10 : initialValue * 10).toPrecision(2);
 }
 
 export const ParameterPanel: React.FC<ParameterPanelProps> = ({ code, onCodeChange }) => {
   const parsedParams = useMemo(() => parseParameters(code), [code]);
+  const expressionParamCount = useMemo(() => countNonNumericParameters(code), [code]);
 
-  // Local state for smooth slider movement
-  // We use a log-scale slider where 0 is the initial value.
-  const [localParams, setLocalParams] = useState<LocalParameterState[]>([]);
+  const [localParams, setLocalParams] = useState<LocalParameterState[]>(() =>
+    parsedParams.map((p) => ({
+      ...p,
+      initialValue: p.value,
+      sliderValue: 0,
+    }))
+  );
 
   const isEditingRef = useRef(false);
-  // Newest code emitted by a slider, so concurrent slider moves never build on a stale prop.
+  // Newest code emitted by a slider, so concurrent slider moves never build on a stale prop
+  // and our own echoes never reset anchors while external model/editor edits always resync.
   const latestCodeRef = useRef(code);
+  const lastEmittedCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
     latestCodeRef.current = code;
   }, [code]);
-  // A drag can end outside the slider, so clear the editing flag globally.
+
   useEffect(() => {
     const release = () => {
       isEditingRef.current = false;
@@ -44,117 +67,144 @@ export const ParameterPanel: React.FC<ParameterPanelProps> = ({ code, onCodeChan
       window.removeEventListener('pointercancel', release);
     };
   }, []);
+
   useEffect(() => {
-    // If we are actively dragging, ignore upstream echoes unless it seems like a new load.
-    // However, after the drag finishes (and isEditingRef becomes false), we get a code update.
-    // We must NOT reset the initialValue if the code update matches our current local value.
+    const isOwnEcho = lastEmittedCodeRef.current !== null && code === lastEmittedCodeRef.current;
+    if (isEditingRef.current && isOwnEcho) {
+      return;
+    }
 
-    if (!isEditingRef.current) {
+    if (!isOwnEcho) {
+      isEditingRef.current = false;
+    }
 
-      setLocalParams(prev => {
-        const prevMap = new Map();
-        for (const e of prev) {
-          prevMap.set(e.name, e);
+    setLocalParams((prev) => {
+      const prevMap = new Map<string, LocalParameterState>();
+      for (const entry of prev) {
+        prevMap.set(entry.name, entry);
+      }
+
+      return parsedParams.map((p) => {
+        const existing = prevMap.get(p.name);
+        let isDifferent = true;
+        if (existing) {
+          const diff = Math.abs(p.value - existing.value);
+          if (p.value === 0) {
+            isDifferent = diff > 1e-9;
+          } else {
+            isDifferent = diff / Math.abs(p.value) > 1e-3;
+          }
         }
 
-        // Map new parsed params to local state
-        return parsedParams.map(p => {
-          const existing = prevMap.get(p.name);
+        if (isDifferent || !existing) {
+          return {
+            ...p,
+            initialValue: p.value,
+            sliderValue: 0,
+          };
+        }
 
-          // Check if the value has changed significantly from what we have locally.
-          // If it matches our local "current value", it's likely our own update echoing back.
-          // In that case, we MUST preserve the initialValue and sliderValue to prevent "ratcheting".
-
-          let isDifferent;
-          if (existing) {
-            const diff = Math.abs(p.value - existing.value);
-            // Allow for small floating point differences or precision formatting
-            // If value is 0, strict equality. Else relative error.
-            if (p.value === 0) {
-              isDifferent = diff > 1e-9;
-            } else {
-              isDifferent = (diff / Math.abs(p.value)) > 1e-3;
-            }
-          } else {
-            // New parameter
-            isDifferent = true;
-          }
-
-          if (isDifferent || !existing) {
-            // External change or new param: Reset anchor to new value
-            return {
-              ...p,
-              initialValue: p.value,
-              sliderValue: 0
-            };
-          } else {
-            // Our own update: Maintain anchor and slider position
-            // But sync lineIndex and exact value from code to be safe
-            return {
-              ...existing,
-              lineIndex: p.lineIndex,
-              value: p.value
-            };
-          }
-        });
+        return {
+          ...existing,
+          lineIndex: p.lineIndex,
+          value: p.value,
+        };
       });
+    });
+  }, [parsedParams, code]);
+
+  const emitParameterUpdates = (updates: Array<{ name: string; value: number }>) => {
+    let nextCode = latestCodeRef.current;
+    for (const update of updates) {
+      const baseParams = parseParameters(nextCode);
+      const target = baseParams.find((p) => p.name === update.name);
+      if (!target) continue;
+      nextCode = updateParameterInCode(nextCode, target, update.value);
     }
-  }, [parsedParams]);
 
-  const emitParameterValue = (name: string, value: number) => {
-    // Read the newest code we know about rather than the render-time prop, so two
-    // sliders moved in the same frame both land.
-    const baseCode = latestCodeRef.current;
-    const baseParams = parseParameters(baseCode);
-    const target = baseParams.find(p => p.name === name);
-    if (!target) return;
-
-    const lines = baseCode.split(/\r?\n/);
-    const line = lines[target.lineIndex];
-    if (line === undefined) return;
-
-    const nameRegex = new RegExp(`(${target.name}\\s+)([\\d\\.eE\\-\\+]+)(.*)`);
-    if (!nameRegex.test(line)) return;
-
-    lines[target.lineIndex] = line.replace(nameRegex, `$1${value}$3`);
-    const nextCode = lines.join('\n');
+    if (nextCode === latestCodeRef.current) return;
     latestCodeRef.current = nextCode;
-    // `immediate` skips the editor-typing debounce so the plots track the slider.
+    lastEmittedCodeRef.current = nextCode;
     onCodeChange(nextCode, { immediate: true });
   };
 
   const handleSliderChange = (index: number, newSliderValue: number) => {
     const param = localParams[index];
-    if (!param) return;
+    if (!param || !Number.isFinite(newSliderValue)) return;
 
     isEditingRef.current = true;
+    const value = computeSliderValue(param.initialValue, newSliderValue);
 
-    // Log scale calculation: Value = Initial * 10^(Slider)
-    const raw = param.initialValue === 0
-      ? newSliderValue // Simple linear around 0
-      : param.initialValue * Math.pow(10, newSliderValue);
-    const value = Number(raw.toPrecision(4));
-
-    setLocalParams(prev => {
+    setLocalParams((prev) => {
       const next = [...prev];
+      if (!next[index]) return prev;
       next[index] = { ...next[index], sliderValue: newSliderValue, value };
       return next;
     });
 
-    emitParameterValue(param.name, value);
+    emitParameterUpdates([{ name: param.name, value }]);
+  };
+
+  const handleResetAll = () => {
+    isEditingRef.current = false;
+    const modified = localParams.filter((p) => p.sliderValue !== 0 || p.value !== p.initialValue);
+    if (modified.length === 0) return;
+
+    setLocalParams((prev) =>
+      prev.map((p) => ({
+        ...p,
+        sliderValue: 0,
+        value: p.initialValue,
+      }))
+    );
+
+    emitParameterUpdates(modified.map((p) => ({ name: p.name, value: p.initialValue })));
   };
 
   const endSliderEdit = () => {
     isEditingRef.current = false;
   };
 
-  if (localParams.length === 0) return null;
+  if (localParams.length === 0) {
+    return (
+      <div
+        role="status"
+        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3 text-xs text-slate-600 dark:text-slate-300"
+      >
+        {expressionParamCount > 0 ? (
+          <>
+            No numeric literal parameters available for sliders ({expressionParamCount} formula-defined parameter
+            {expressionParamCount === 1 ? '' : 's'} found — edit expressions directly in the BNGL editor).
+          </>
+        ) : (
+          <>
+            No adjustable numeric parameters found in <code className="font-mono">begin parameters</code>. Add a
+            numeric parameter (for example, <code className="font-mono">ka 0.01</code>) to use sliders.
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const hasModifiedSliders = localParams.some((p) => p.sliderValue !== 0);
 
   return (
-    <div className="flex flex-col gap-2 p-3 mt-4 border-t border-slate-200 dark:border-slate-700 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50 rounded-lg" aria-label="Parameter controls">
-      <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-        Parameter Sliders (Log Scale)
-      </h3>
+    <div className="flex flex-col gap-2 p-3 mt-4 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 rounded-lg" aria-label="Parameter controls">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+          Parameter Sliders (Log Scale)
+        </h3>
+        {hasModifiedSliders && (
+          <button
+            type="button"
+            onClick={handleResetAll}
+            className="text-xs font-medium text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300 underline"
+            title="Restore all sliders to their initial values"
+          >
+            Reset sliders
+          </button>
+        )}
+      </div>
       <div className="flex flex-col gap-3 max-h-48 overflow-y-auto pr-2" role="region" aria-label="Parameter sliders">
         {localParams.map((param, i) => (
           <div key={`${param.name}-${i}`} className="flex flex-col gap-1">
@@ -164,7 +214,7 @@ export const ParameterPanel: React.FC<ParameterPanelProps> = ({ code, onCodeChan
             </div>
             <input
               type="range"
-              min={-1}
+              min={param.initialValue === 0 ? 0 : -1}
               max={1}
               step={0.01}
               value={param.sliderValue}
@@ -175,13 +225,18 @@ export const ParameterPanel: React.FC<ParameterPanelProps> = ({ code, onCodeChan
               aria-label={param.name}
             />
             <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-300 px-1">
-              <span>{param.initialValue === 0 ? '-1' : (param.initialValue / 10).toPrecision(2)}</span>
+              <span>{formatBoundLabel(param.initialValue, 'min')}</span>
               <span>{param.initialValue} (Initial)</span>
-              <span>{param.initialValue === 0 ? '1' : (param.initialValue * 10).toPrecision(2)}</span>
+              <span>{formatBoundLabel(param.initialValue, 'max')}</span>
             </div>
           </div>
         ))}
       </div>
+      {expressionParamCount > 0 && (
+        <p className="text-[11px] text-slate-600 dark:text-slate-300">
+          {expressionParamCount} formula-defined parameter{expressionParamCount === 1 ? '' : 's'} omitted from sliders — edit expressions directly in code.
+        </p>
+      )}
     </div>
   );
 };
