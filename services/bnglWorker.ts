@@ -955,11 +955,18 @@ if (typeof ctx.addEventListener === 'function') {
             if (bnglSource) {
               workerVerboseLog('[Worker] Using BNG3 bng3_finite for simulation');
 
+              const hasAuthoredSimulateAction =
+                phases.length > 0 ||
+                (model.actions ?? []).some((a) => /^simulate(?:_|$)/i.test(String(a.type ?? '')));
+
               const hasMultiStageProtocol =
-                hasMixedMethods ||
-                phases.length > 1 ||
-                (model.parameterChanges?.length ?? 0) > 0 ||
-                (model.concentrationChanges?.length ?? 0) > 0;
+                hasAuthoredSimulateAction &&
+                (
+                  hasMixedMethods ||
+                  phases.length > 1 ||
+                  (model.parameterChanges?.length ?? 0) > 0 ||
+                  (model.concentrationChanges?.length ?? 0) > 0
+                );
 
               const matchesProtocolMethod =
                 !requestedExplicitMethod ||
@@ -985,7 +992,7 @@ if (typeof ctx.addEventListener === 'function') {
               const hasAuthoredActions =
                 (hasMultiStageProtocol && matchesProtocolMethod) ||
                 singlePhaseUnmodified ||
-                (!requestedExplicitMethod && phases.length === 0 && (model.actions?.length ?? 0) > 0);
+                (!requestedExplicitMethod && phases.length === 0 && hasAuthoredSimulateAction);
 
               const mode: 'authored' | 'one_phase' = hasAuthoredActions ? 'authored' : 'one_phase';
               const phaseOptions: FinitePhaseOptions | undefined =
