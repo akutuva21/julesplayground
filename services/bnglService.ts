@@ -51,9 +51,16 @@ export interface RunActionsOptions {
   compartmentOverrides?: Record<string, number>;
   actions?: SessionUpdateAction[];
   mode?: 'authored' | 'one_phase';
-  phaseOptions?: FinitePhaseOptions;
+  phaseOptions?: FinitePhaseOptions | (Omit<FinitePhaseOptions, 'method'> & { method?: FinitePhaseOptions['method'] | 'nf' | 'nfsim' });
+  nfOptions?: {
+    utl?: number;
+    gml?: number;
+    equilibrate?: number;
+    engine?: 'auto' | 'nfnext' | 'nfcore';
+  };
   includeSpeciesData?: boolean;
   includeExpandedNetwork?: boolean;
+  includeFunctions?: boolean;
   recordFirings?: boolean;
   maxFiringEvents?: number;
   maxEvents?: number;
@@ -528,9 +535,14 @@ class BnglService {
     options: SimulationOptions,
     requestOptions?: RequestOptions,
   ): Promise<Bng3SimulationResults> {
-    let resolvedSolver: ReturnType<typeof resolveSupportedFiniteSolver>;
+    const requestedMethod = options.method === 'nfsim' ? 'nf' : options.method;
+    const isNf = requestedMethod === 'nf';
+    let resolvedSolver: ReturnType<typeof resolveSupportedFiniteSolver> | undefined;
     try {
-      resolvedSolver = resolveSupportedFiniteSolver(options?.solver, options?.sparse);
+      assertSupportedSolver(options?.solver);
+      if (!isNf) {
+        resolvedSolver = resolveSupportedFiniteSolver(options?.solver, options?.sparse);
+      }
     } catch (err) {
       return Promise.reject(err);
     }
@@ -550,20 +562,39 @@ class BnglService {
         ),
       );
     }
+    const nfEngine = (options as SimulationOptions & { nfEngine?: 'auto' | 'nfnext' | 'nfcore' }).nfEngine;
     return this.runActions(bnglSource, {
       parameterOverrides,
       mode: 'one_phase',
       phaseOptions: {
-        method: (options.method === 'default' || !options.method ? 'ode' : options.method) as FinitePhaseOptions['method'],
-        solver: resolvedSolver,
+        method: (requestedMethod === 'default' || !requestedMethod ? 'ode' : requestedMethod),
+        ...(!isNf && resolvedSolver ? { solver: resolvedSolver } : {}),
         t_end: options.t_end ?? 100,
         n_steps: options.n_steps ?? 100,
         ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),
         ...(options.atol !== undefined ? { atol: options.atol } : {}),
+        ...(options.sparse !== undefined ? { sparse: options.sparse } : {}),
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
+        ...(options.steadyState !== undefined ? { steady_state: options.steadyState } : {}),
+        ...(options.steadyStateTolerance !== undefined ? { steady_state_tol: options.steadyStateTolerance } : {}),
+        ...(options.poplevel !== undefined ? { poplevel: options.poplevel } : {}),
+        ...(options.print_functions !== undefined ? { print_functions: options.print_functions } : {}),
       },
+      ...(isNf && (options.utl !== undefined || options.gml !== undefined || options.equilibrate !== undefined || nfEngine !== undefined)
+        ? {
+            nfOptions: {
+              ...(options.utl !== undefined ? { utl: options.utl } : {}),
+              ...(options.gml !== undefined ? { gml: options.gml } : {}),
+              ...(options.equilibrate !== undefined ? { equilibrate: options.equilibrate } : {}),
+              ...(nfEngine !== undefined ? { engine: nfEngine } : {}),
+            },
+          }
+        : {}),
       includeSpeciesData: options.includeSpeciesData ?? false,
       includeExpandedNetwork: options.includeExpandedNetwork ?? false,
+      ...(options.print_functions !== undefined ? { includeFunctions: options.print_functions } : {}),
+      ...(options.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
+      ...(options.maxSteps !== undefined ? { maxSimSteps: options.maxSteps } : {}),
     }, requestOptions);
   }
 
