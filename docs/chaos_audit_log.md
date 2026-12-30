@@ -397,3 +397,60 @@ Use the model above and CSV `time,FreeA,PhossA` with rows `0,100,999`, `1,27,888
 | Medium | After ABC above, change particles to 200 and FreeA to 500,400. After profiling with FreeA alone, change grid 5 to 35 and enable nuisance re-optimization. Both retained old charts and Export without a notice. | `265f0fac` labels previous results and exports. Replay showed the original 10 particles or five grid points and fixed nuisance parameters. ZIP settings retained those values. Regression tests cover reverting edits and rerunning. |
 
 **Verification.** Nine focused tests passed, including eight that failed before their fixes and a generation success/error check. Type-check, fast (1,199), full safe (933), Chromium WASM smoke, quick build, dist verification (104 JS chunks, seven WASM artifacts), suppression and dead-code gates passed. Changed-file ESLint had zero errors and three existing warnings. Workspace lint had 167 errors in other files. Full Knip reported existing unused code. No test, workflow or budget was relaxed.
+
+## 2026-12-29 — Model Verification
+
+**Seed** `2026-12-29-a0257c8f816d6f3a` combines the New York date with 64 random bits. Python Random chose the entry and sampled six categories without replacement. The low 32 bits picked card 3 of 4, “Load ABC SSA” (local gallery fixture, A0 200). Chromium at 1440×900 used local Vite preview of #1242 (`f0cad3ca`, BNG3 `b7f15db6`). Reviewed 25 open PR descriptions including the separate Verification tooltip and contrast changes. Catalog requests used fixtures. No RuleHub sync.
+
+### Journey in draw order
+
+1. **Visualizations.** Used the binding model below with end time 40. Drag zoom showed 2–34, toggling a legend entry reduced three curves to two, and log scale rendered three. Opened Contact Map, Regulatory, Rules, Influence, Analysis and Rule Cartoons. Inspected reaction network hub metrics. Rotated and zoomed the 3D Model Explorer and switched to 2D (426 models). Ran Trajectory Explorer and selected UMAP run 26.
+2. **Solvers.** ODE, SSA, NFsim, PLA, PSA and Auto returned three curves. Switched to Network during repeat runs. At A0/B0 of 5000000/4000000 edited kf to 0.98 while SSA was active, cancelled (“Simulation cancelled.”), undid to 0.1 and redid to 0.98. Restored the small model and double-clicked ODE Run. Three curves returned.
+3. **Analysis.** Ran Parameter Scan, Steady State, Local Sensitivity, fitting data generation, Bifurcation, What-If Compare and Temporal firing logging. Switching to X/Y cleared the scan curve and old labels. Inspected Sobol, Profile Likelihood, ABC-SMC, Flux, Verification, PK/PD and Jupyter Export. Targeted verification probes follow below.
+4. **Editor.** A slider changed both source and plot. Running directly after changing kf to 5 or renaming PhosA updated the curve and legend. Invalid BNGL marked lines 4, 4, 7 and 10, cleared the plot and disabled Run. Recovered, opened Designer and renamed the model.
+5. **Persistence.** Saved, restored and compared versions. The diff showed PhosA_NEW → PhosA and kf 0.1 → 0.88. Shared kf 0.42 survived opening and reloading. Exported BNGL, SBML, NET, ODE and chart SVG/GDAT. BNGL and SBML re-import enabled Run. Parameter Estimation read 81 GDAT times and three observables. Nelder–Mead reported RMSE 1.16e-7 and “Did not converge”. The known 51 evaluations for 50 requested were flagged (#1222).
+6. **Tool initialization.** `npm run test:tool-init` passed ODE, SSA and NFsim. No MCP conformance script. At 1024×680 Time Courses and Network with Explorer open/closed showed no horizontal overflow. Toggled dark mode.
+
+The main trace had zero page errors and failed requests. All five console errors came from deliberate invalid BNGL. Five 200 ms locator timeouts were optional textarea probes. Low severity, still present — immediately after ODE completion, open Verification, add a constraint and click Run Verification. The bottom-right success alert intercepted the click for the 4.5 s probe timeout. Dismiss or wait for its five-second expiry.
+
+### Verification reproducer and rebuilt replay
+
+Run this short ODE and open Analysis → Verification → + Add Constraint. Keep FreeA, enter `typo` in Value and switch the operator to Constant. Each failure was visible in the DOM or downloaded files.
+
+```bngl
+begin model
+begin parameters
+  kf 0.1
+  kr 0.05
+  kcat 0.2
+  A0 100
+  B0 80
+end parameters
+begin molecule types
+  A(b,p~u~p)
+  B(a)
+end molecule types
+begin seed species
+  A(b,p~u) A0
+  B(a) B0
+end seed species
+begin observables
+  Molecules FreeA A(b,p~u)
+  Molecules BoundAB A(b!1).B(a!1)
+  Molecules PhosA A(p~p)
+end observables
+begin reaction rules
+  Bind: A(b,p~u) + B(a) <-> A(b!1,p~u).B(a!1) kf, kr
+  Catalyze: A(b!1,p~u).B(a!1) -> A(b,p~p) + B(a) kcat
+end reaction rules
+end model
+simulate({method=>"ode",t_end=>0.0000008,n_steps=>80})
+```
+
+| Severity | Base steps and evidence | Rebuilt Chromium replay |
+|---|---|---|
+| High | Set tolerance to 0, clear it, then type `1e`. The browser reported badInput, but Verification showed “1 passed” and allowed Run and Export using 0.01. | `ab3017bb` preserves the draft, marks it invalid, hides the verdict and Export, and disables Run. Completing `1e-9` yields one failure. Clearing deliberately still uses 0.01. |
+| High | Clear tolerance, add FreeA ≤ 100, run and export Full result. Both passed. The disabled target and both JSON and CSV said `typo`. JSON omitted the constant tolerance and both formats assigned 0.01 to the inequality. | `aae97164` shows and exports Initial(FreeA) with 0.01. The inequality has no tolerance. Switching back restores the draft. Both CSV scopes have regression coverage. |
+| Medium | Set tolerance to 0 and run. Failure Details said “Failed at t=0.0000: FreeA = 100.0000, expected constant (initial = 100.0000)”. | `d158dc8e` shows t=1e-8 and FreeA = 99.99999200000084. The exported diagnostic uses the same precision. |
+
+**Local checks.** Six new cases failed on base. All 19 focused, 1,205 fast and 933 full safe tests passed after fixes. Type-check, changed-file ESLint, suppression and Knip budgets, quick build, dist verification (104 JS chunks and seven WASM artifacts), Chromium WASM smoke and targeted browser replay passed. Workspace lint reported 167 errors outside the changed files. Full Knip reported existing unused code.
