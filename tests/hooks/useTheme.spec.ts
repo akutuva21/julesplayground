@@ -80,4 +80,26 @@ describe('useTheme hook', () => {
         expect(document.documentElement.classList.contains('light')).toBe(true);
         expect(document.documentElement.classList.contains('dark')).toBe(false);
     });
+
+    it('should synchronize live theme toggles across multiple mounted consumers', () => {
+        const headerHook = renderHook(() => useTheme());
+        const viewerHook = renderHook(() => useTheme());
+
+        expect(headerHook.result.current[0]).toBe('light');
+        expect(viewerHook.result.current[0]).toBe('light');
+
+        act(() => {
+            headerHook.result.current[1]();
+        });
+
+        expect(headerHook.result.current[0]).toBe('dark');
+        expect(viewerHook.result.current[0]).toBe('dark');
+
+        act(() => {
+            headerHook.result.current[1]();
+        });
+
+        expect(headerHook.result.current[0]).toBe('light');
+        expect(viewerHook.result.current[0]).toBe('light');
+    });
 });

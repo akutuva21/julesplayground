@@ -1,11 +1,10 @@
 import React, { lazy } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
-import type { InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { HelpSection } from './HelpSection';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 
 const ContactMapTab = lazy(() => import('./tabs/ContactMapTab').then((module) => ({ default: module.ContactMapTab })));
-const InfluenceGraphViewer = lazy(() => import('./InfluenceGraphViewer').then((module) => ({ default: module.InfluenceGraphViewer })));
+const InfluenceGraphTab = lazy(() => import('./tabs/InfluenceGraphTab').then((module) => ({ default: module.InfluenceGraphTab })));
 const SteadyStateTab = lazy(() => import('./tabs/SteadyStateTab').then((module) => ({ default: module.SteadyStateTab })));
 const FIMTab = lazy(() => import('./tabs/FIMTab').then((module) => ({ default: module.FIMTab })));
 const CartoonTab = lazy(() => import('./tabs/CartoonTab').then((module) => ({ default: module.CartoonTab })));
@@ -48,7 +47,6 @@ export interface VisualizationPanelSecondaryTabsProps {
   onRestoreVersion?: (code: string) => void;
   selectedRuleId: string | null;
   setSelectedRuleId: (id: string | null) => void;
-  influenceGraphData: InfluenceGraphData;
 }
 
 export const VisualizationPanelSecondaryTabs: React.FC<VisualizationPanelSecondaryTabsProps> = ({
@@ -71,7 +69,6 @@ export const VisualizationPanelSecondaryTabs: React.FC<VisualizationPanelSeconda
   onRestoreVersion,
   selectedRuleId,
   setSelectedRuleId,
-  influenceGraphData,
 }) => (
   <>
     {activeTab === 1 && networkViewMode === 'regulatory' && (
@@ -157,8 +154,9 @@ export const VisualizationPanelSecondaryTabs: React.FC<VisualizationPanelSeconda
           plotDescription="Based on structural overlap between rule centers (changes) and contexts (requirements), ported from RuleBender's influence graph algorithm."
         />
         <ErrorBoundary label="tab:influence">
-          <InfluenceGraphViewer
-            graphData={influenceGraphData}
+          <InfluenceGraphTab
+            model={model}
+            bnglCode={bnglCode}
           />
         </ErrorBoundary>
       </div>

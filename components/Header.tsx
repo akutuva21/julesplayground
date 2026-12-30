@@ -86,6 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {/* Subtle Mode Switcher */}
                 <div role="group" aria-label="View mode" className="flex border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
                   <button
+                    type="button"
                     onClick={() => onViewModeChange('code')}
                     aria-pressed={viewMode === 'code'}
                     className={`px-4 py-1.5 text-sm font-medium transition-colors ${viewMode === 'code'
@@ -97,6 +98,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
                   <div className="w-px bg-slate-200 dark:bg-slate-700" />
                   <button
+                    type="button"
                     onClick={() => onViewModeChange('design')}
                     aria-pressed={viewMode === 'design'}
                     className={`px-4 py-1.5 text-sm font-medium transition-colors ${viewMode === 'design'
@@ -231,6 +233,7 @@ export const Header: React.FC<HeaderProps> = ({
 
               {/* Theme Toggle */}
               <button
+                type="button"
                 onClick={toggleTheme}
                 className="p-2 rounded text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-700 hover:text-amber-500 transition-colors"
                 aria-label="Toggle theme"

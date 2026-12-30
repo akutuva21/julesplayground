@@ -1,15 +1,14 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { Suspense, lazy, useCallback, useMemo } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { InfoIcon } from '../icons/InfoIcon';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
-import { CHART_COLORS } from '../../src/utils/chartColors';
-import { formatYAxisTick } from '../charts/InteractiveLegend';
 import { formatValue } from '../../src/utils/formatValue';
 import { Card } from '../ui/Card';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import type { ResultsExportDescriptor } from '../../services/resultsExport';
+
+const LazySteadyStateBarChart = lazy(() => import('../charts/SteadyStateBarChart'));
 
 export interface SteadyStateAssessment {
   fromSteadyStateRun: boolean;
@@ -149,7 +148,7 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
   }, [finalStateData, modelSource, results, simulationOptions]);
 
   if (!model) {
-    return <div className="text-slate-500 dark:text-slate-400">Parse a model to run a steady-state analysis.</div>;
+    return <div className="text-slate-600 dark:text-slate-300">Parse a model to run a steady-state analysis.</div>;
   }
 
   const handleRun = () => {
@@ -217,7 +216,7 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
                 <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">
                   {assessment.fromSteadyStateRun ? 'Steady-State Observable Levels' : 'Latest Simulation Endpoint'}
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
                   Last reported time point: t = {formatValue(finalStateData.time)}
                 </p>
               </div>
@@ -231,43 +230,19 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
             </div>
           </div>
 
-          <div className="w-full text-slate-700 dark:text-slate-200" style={{ height: `${chartHeight}px` }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={finalStateData.data}
-                layout="vertical"
-                margin={{ top: 5, right: 30, left: 40, bottom: 5 }}
+          <Suspense
+            fallback={(
+              <div
+                className="flex w-full items-center justify-center text-sm text-slate-600 dark:text-slate-300"
+                style={{ height: `${chartHeight}px` }}
               >
-                <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={true} stroke="currentColor" strokeOpacity={0.2} />
-                <XAxis
-                  type="number"
-                  tickFormatter={formatYAxisTick}
-                  tick={{ fill: 'currentColor', fontSize: 11 }}
-                  axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
-                  tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
-                  label={{ value: 'Concentration', position: 'insideBottom', offset: -5, fill: 'currentColor', fontSize: 13, fontWeight: 'bold' }}
-                />
-                <YAxis
-                  dataKey="name"
-                  type="category"
-                  width={120}
-                  tick={{ fill: 'currentColor', fontSize: 11 }}
-                  axisLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
-                  tickLine={{ stroke: 'currentColor', strokeOpacity: 0.45 }}
-                />
-                <Tooltip
-                  cursor={{ fill: 'rgba(0,0,0,0.05)' }}
-                  formatter={(value) => [formatValue(Number(value)), 'Concentration']}
-                />
-                <Bar dataKey="value" name="Concentration" radius={[0, 4, 4, 0]}>
-                  {finalStateData.data.map((_entry, index) => (
-                    <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">
+                Loading chart…
+              </div>
+            )}
+          >
+            <LazySteadyStateBarChart data={finalStateData.data} height={chartHeight} />
+          </Suspense>
+          <div className="mt-2 text-center text-xs text-slate-600 dark:text-slate-300">
             Showing {finalStateData.data.length} observable{finalStateData.data.length === 1 ? '' : 's'}, sorted by abundance.
           </div>
         </Card>

@@ -75,9 +75,15 @@ vi.mock('../../services/visualization/cytoscapeLayouts', () => ({
   markCytoscapeLayoutRegistered: vi.fn(),
 }));
 
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { ContactMapViewer } from '../../components/ContactMapViewer';
 import { ARGraphViewer, getARGraphStyles } from '../../components/ARGraphViewer';
-import { InfluenceGraphViewer, getInfluenceGraphNodeStyles } from '../../components/InfluenceGraphViewer';
+import {
+  InfluenceGraphViewer,
+  getInfluenceGraphNodeStyles,
+  getInfluenceGraphStyles,
+} from '../../components/InfluenceGraphViewer';
 
 describe('Graph viewer layout switcher accessibility', () => {
   it('exposes role="group" and aria-pressed state on ContactMapViewer layout controls', () => {
@@ -197,5 +203,52 @@ describe('Graph viewer layout switcher accessibility', () => {
     const darkNode = getARGraphStyles(true).find((s) => s.selector === 'node');
     expect((lightNode?.style as Record<string, unknown>)?.color).toBe('#0f172a');
     expect((darkNode?.style as Record<string, unknown>)?.color).toBe('#ffffff');
+  });
+
+  it('restyles InfluenceGraphViewer in place on live theme toggle and aligns Clear selection accessible name', async () => {
+    localStorage.setItem('theme', 'light');
+    document.documentElement.classList.remove('dark');
+    document.documentElement.classList.add('light');
+    cyTracker.styleCalls.length = 0;
+    cyTracker.updateCalls = 0;
+    cyTracker.instanceCount = 0;
+
+    const { unmount } = render(
+      <InfluenceGraphViewer
+        graphData={{
+          nodes: [{ ruleIndex: 0, ruleName: 'R1', ruleExpression: 'A() -> B()' }],
+          edges: [],
+        }}
+      />,
+    );
+
+    expect(cyTracker.instanceCount).toBe(1);
+
+    document.documentElement.classList.remove('light');
+    document.documentElement.classList.add('dark');
+    try {
+      await waitFor(() => {
+        expect(cyTracker.updateCalls).toBeGreaterThanOrEqual(1);
+      });
+      // Must restyle in place without destroying/recreating Cytoscape
+      expect(cyTracker.instanceCount).toBe(1);
+      const lastStyles = cyTracker.styleCalls.at(-1)?.[0] as Array<{ selector?: string; style?: Record<string, unknown> }>;
+      const darkNode = lastStyles?.find((s) => s.selector === 'node');
+      expect(darkNode?.style?.['background-color']).toBe('#334155');
+      expect(darkNode?.style?.color).toBe('#e2e8f0');
+    } finally {
+      document.documentElement.classList.remove('dark');
+      localStorage.removeItem('theme');
+      unmount();
+    }
+
+    const lightNode = getInfluenceGraphStyles(false).find((s) => s.selector === 'node');
+    const darkNode = getInfluenceGraphStyles(true).find((s) => s.selector === 'node');
+    expect((lightNode?.style as Record<string, unknown>)?.['background-color']).toBe('#f1f5f9');
+    expect((darkNode?.style as Record<string, unknown>)?.['background-color']).toBe('#334155');
+
+    const viewerSource = readFileSync(resolve(process.cwd(), 'components/InfluenceGraphViewer.tsx'), 'utf8');
+    expect(viewerSource).toContain('aria-label="Clear selection of rule node"');
+    expect(viewerSource).not.toContain('aria-label="Clear node selection"');
   });
 });
