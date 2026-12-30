@@ -69,6 +69,11 @@ function parseTolerance(input: string): number {
     return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
 }
 
+function formatDiagnostic(value: number): string {
+    const fixed = value.toFixed(4);
+    return Number(fixed) === value ? fixed : String(value);
+}
+
 interface ConstraintResult {
     constraintId: string;
     passed: boolean;
@@ -246,7 +251,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                     constraintId: constraint.id,
                     passed: false,
                     failedAt: timePoint,
-                    message: `Failed at t=${Number(timePoint).toFixed(4)}: ${constraint.observable} is non-finite`,
+                    message: `Failed at t=${formatDiagnostic(timePoint)}: ${constraint.observable} is non-finite`,
                 };
             }
             let passes = false;
@@ -276,13 +281,13 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
 
             if (!passes) {
                 const expectedStr = constraint.operator === 'constant'
-                    ? `constant (initial = ${initialOwnValue.toFixed(4)})`
+                    ? `constant (initial = ${formatDiagnostic(initialOwnValue)})`
                     : `${constraint.operator} ${targetValue}`;
                 return {
                     constraintId: constraint.id,
                     passed: false,
                     failedAt: timePoint,
-                    message: `Failed at t=${Number(timePoint).toFixed(4)}: ${constraint.observable} = ${currentValue.toFixed(4)}, expected ${expectedStr}`,
+                    message: `Failed at t=${formatDiagnostic(timePoint)}: ${constraint.observable} = ${formatDiagnostic(currentValue)}, expected ${expectedStr}`,
                 };
             }
         }

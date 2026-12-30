@@ -73,3 +73,14 @@ it('keeps ignored drafts out of constant and inequality displays and exported se
     expect(csv).not.toContain('typo');
   }
 });
+
+it('retains small time points and differences in failed checks and exported diagnostics', async () => {
+  renderConstant();
+  change('tolerance', '0');
+  const message = 'Failed at t=1e-8: FreeA = 99.999992, expected constant (initial = 100.0000)';
+  expect(screen.getByText(message, { exact: false })).toBeTruthy();
+  const table = descriptor.fullResult?.artifacts.find(item => item.id === 'analysis-table');
+  expect((await table!.build('csv'))[0].content).toContain(message);
+  change('operator', '==');
+  expect(screen.getByText(/FreeA = 99\.999992, expected == 100/)).toBeTruthy();
+});
