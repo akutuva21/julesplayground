@@ -1,6 +1,6 @@
 /**
  * components/tabs/JupyterExportTab.tsx
- * 
+ *
  * A specialized tab component that allows users to export the current BNGL model
  * as a Jupyter Notebook (.ipynb) with comprehensive analysis templates.
  */
@@ -17,28 +17,51 @@ interface JupyterExportTabProps {
   results?: SimulationResults | null;
 }
 
+function sanitizeNotebookSlug(rawName: string | undefined): string {
+  const cleaned = (rawName ?? '')
+    .replace(/[^a-z0-9]+/gi, '_')
+    .replace(/^_+|_+$/g, '')
+    .toLowerCase();
+  return cleaned || 'model';
+}
+
 export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglCode = '', results = null }) => {
   const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  const hasCode = bnglCode.trim().length > 0;
+  const exportDisabled = isExporting || !hasCode;
+  const disabledReason = isExporting
+    ? 'Generating Jupyter notebook…'
+    : !hasCode
+      ? 'Enter or load a BNGL model in the editor before downloading a Jupyter notebook.'
+      : undefined;
 
   const handleExport = () => {
-    if (!model && !bnglCode) return;
+    if (!hasCode) {
+      setExportError('Editor is empty. Enter BNGL code or load a model from Models before exporting.');
+      return;
+    }
     setIsExporting(true);
+    setExportError(null);
+    setExportNotice(null);
 
     try {
-      const codeToExport = bnglCode || ''; // Assume code is passed explicitly or available via model (though BNGLModel usually stores parsed structure)
-      const modelName = model?.name || 'model';
-      const cleanName = modelName.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-      
-      const content = generateJupyterNotebookContent(codeToExport, cleanName, { simulationResults: results });
-      
+      const cleanName = sanitizeNotebookSlug(model?.name);
+      const filename = `${cleanName}_analysis.ipynb`;
+      const content = generateJupyterNotebookContent(bnglCode, cleanName, { simulationResults: results });
+
       downloadTextFile(
         content,
-        `${cleanName}_analysis.ipynb`,
-        'application/x-ipynb+json'
+        filename,
+        'application/x-ipynb+json',
       );
+      setExportNotice(`Downloaded ${filename}`);
     } catch (error) {
       console.error('Failed to export Jupyter notebook:', error);
-      alert('Failed to generate notebook. check console for details.');
+      const message = error instanceof Error ? error.message : 'Unexpected error while generating the notebook.';
+      setExportError(`Failed to generate Jupyter notebook: ${message}`);
     } finally {
       setIsExporting(false);
     }
@@ -46,7 +69,7 @@ export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglC
 
   return (
     <div className="h-full flex flex-col gap-6 animate-in fade-in duration-500">
-      <Card className="p-8 bg-gradient-to-br from-white to-slate-50 dark:from-slate-800 dark:to-slate-900 border-slate-200 dark:border-slate-700 dark:border-slate-700">
+      <Card className="p-8 bg-gradient-to-br from-white to-slate-50 dark:from-slate-800 dark:to-slate-900 border-slate-200 dark:border-slate-700">
         <div className="max-w-2xl mx-auto text-center space-y-6">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 mb-2">
             <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden={true}>
@@ -56,11 +79,11 @@ export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglC
               <path d="m20 17-1.2-1.2" />
             </svg>
           </div>
-          
+
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Export to Jupyter Notebook</h2>
-          
+
           <p className="text-slate-600 dark:text-slate-400 text-lg leading-relaxed">
-            Download a comprehensive Python notebook pre-configured for your model. 
+            Download a comprehensive Python notebook pre-configured for your model.
             Includes templates for <b>Simulation</b>, <b>Parameter Estimation</b>, <b>Sensitivity Analysis</b>, <b>Steady State detection</b>, and more using <code>pybionetgen</code>.
           </p>
 
@@ -96,9 +119,11 @@ export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglC
           </div>
 
           <button
+            type="button"
             onClick={handleExport}
-            disabled={isExporting || (!model && !bnglCode)}
-            className="inline-flex items-center gap-2 px-8 py-4 bg-orange-700 hover:bg-orange-800 disabled:bg-slate-500 text-white font-bold rounded-xl shadow-lg shadow-orange-500/20 transform transition-all hover:scale-105 active:scale-95 text-lg"
+            disabled={exportDisabled}
+            title={disabledReason}
+            className="inline-flex items-center gap-2 px-8 py-4 bg-orange-700 hover:bg-orange-800 disabled:bg-slate-500 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-orange-500/20 transform transition-all hover:scale-105 active:scale-95 disabled:hover:scale-100 text-lg"
           >
             {isExporting ? (
               <>
@@ -117,14 +142,41 @@ export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglC
               </>
             )}
           </button>
-          
-          <div className="pt-4 text-xs text-slate-400">
+
+          {!hasCode && (
+            <div
+              role="status"
+              className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs text-slate-700 dark:text-slate-200"
+            >
+              Enter BNGL code in the editor or click <strong>Models</strong> to load an example before exporting a notebook.
+            </div>
+          )}
+
+          {exportError && (
+            <div
+              role="alert"
+              className="rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-red-800 dark:text-red-200"
+            >
+              {exportError}
+            </div>
+          )}
+
+          {exportNotice && !exportError && (
+            <div
+              role="status"
+              className="rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+            >
+              {exportNotice}
+            </div>
+          )}
+
+          <div className="pt-4 text-xs text-slate-500 dark:text-slate-400">
             Requires <code>pybionetgen</code>, <code>numpy</code>, <code>matplotlib</code>, and <code>scipy</code> python packages.
           </div>
         </div>
       </Card>
-      
-      <Card className="p-6 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-900/50 border-dashed border-2 border-slate-200 dark:border-slate-700 dark:border-slate-800 flex items-center justify-center">
+
+      <Card className="p-6 bg-slate-50 dark:bg-slate-900/50 border-dashed border-2 border-slate-200 dark:border-slate-700 flex items-center justify-center">
         <div className="flex items-start gap-4 text-slate-500 dark:text-slate-400 max-w-lg">
           <svg className="w-6 h-6 mt-1 flex-shrink-0 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden={true}>
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />

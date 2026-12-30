@@ -124,47 +124,84 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
 
   const [isParamsOpen, setIsParamsOpen] = useState(false);
   const [isBioModelsOpen, setIsBioModelsOpen] = useState(false);
+  const [fileUploadError, setFileUploadError] = useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  const MAX_LOCAL_MODEL_BYTES = 5 * 1024 * 1024;
+  const SUPPORTED_MODEL_EXTENSIONS = new Set(['bngl', 'sbml', 'xml']);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    // Reset input value early so re-selecting the same file always fires onChange
+    event.target.value = '';
     if (!file) return;
 
-    const ext = file.name.split('.').pop()?.toLowerCase();
+    setFileUploadError(null);
+    const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() ?? '' : '';
+
+    if (!SUPPORTED_MODEL_EXTENSIONS.has(ext)) {
+      setFileUploadError(
+        `Unsupported file "${file.name}". Please choose a .bngl, .sbml, or .xml model file.`,
+      );
+      return;
+    }
+
+    if (file.size === 0) {
+      setFileUploadError(
+        `Selected file "${file.name}" is empty. Choose a non-empty .bngl, .sbml, or .xml file.`,
+      );
+      return;
+    }
+
+    if (file.size > MAX_LOCAL_MODEL_BYTES) {
+      setFileUploadError(
+        `Selected file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Local model files must be 5 MB or smaller.`,
+      );
+      return;
+    }
 
     // If it's an SBML/XML file, delegate to the app's atomizer flow if provided
     if (ext === 'sbml' || ext === 'xml') {
       if (onImportSBML) {
-        onImportSBML(file);
+        void onImportSBML(file);
       } else {
-        console.warn('SBML import requested but no onImportSBML handler provided');
+        setFileUploadError('SBML import is unavailable in this view.');
       }
-      // Reset the input value so the same file can be reselected later
-      event.target.value = '';
       return;
     }
 
     // Otherwise treat as a BNGL (.bngl) file
     const reader = new FileReader();
+    reader.onerror = () => {
+      setFileUploadError(`Could not read "${file.name}". Check file permissions and try again.`);
+    };
     reader.onload = (e) => {
-      const newCode = e.target?.result as string;
+      const newCode = typeof e.target?.result === 'string' ? e.target.result : '';
+      if (newCode.includes('\0')) {
+        setFileUploadError(
+          `Selected file "${file.name}" appears to be a binary file, not plain-text BNGL. Your current model was kept.`,
+        );
+        return;
+      }
+      if (!newCode.trim()) {
+        setFileUploadError(
+          `Selected file "${file.name}" contains no BNGL text. Your current model was kept.`,
+        );
+        return;
+      }
       console.log('[EditorPanel] Local BNGL file loaded', {
         fileName: file.name,
-        length: newCode?.length ?? 0,
-        firstLine: (newCode || '').split('\n')[0] || '',
+        length: newCode.length,
+        firstLine: newCode.split('\n')[0] || '',
         usesOnLoadCode: Boolean(onLoadCode),
       });
       if (onLoadCode) onLoadCode(newCode);
       else onCodeChange(newCode);
-      // Clear model name when loading from file
       onModelNameChange?.(file.name.replace(/\.bngl$/i, ''));
       onModelIdChange?.(null);
-      // automatically parse newly loaded file
       void onParse(newCode);
     };
     reader.readAsText(file);
-    // Reset input value so re-selecting the same .bngl file from disk fires onChange
-    event.target.value = '';
   };
 
   const handleLoadExample = (exampleCode: string, modelName?: string, modelId?: string) => {
@@ -308,6 +345,24 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
           </div>
         )}
 
+
+        {/* Inline error alert for invalid/unreadable local file uploads */}
+        {fileUploadError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-2 rounded-md border border-red-200 bg-red-50 dark:bg-red-900/20 dark:border-red-800 px-3 py-2 text-xs text-red-800 dark:text-red-200"
+          >
+            <span>{fileUploadError}</span>
+            <button
+              type="button"
+              aria-label="Dismiss file upload error"
+              onClick={() => setFileUploadError(null)}
+              className="p-0.5 text-red-500 hover:text-red-700 dark:hover:text-red-100 rounded transition-colors flex-shrink-0"
+            >
+              <XIcon className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Conflict Banner when external disk edits collide with unsaved local changes */}
         {activeWorkspaceTab?.conflict && (
