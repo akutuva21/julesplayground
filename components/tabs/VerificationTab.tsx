@@ -59,6 +59,20 @@ export function validateVerificationConstraint(
 }
 
 type Constraint = VerificationConstraint;
+type ConstraintDraft = Omit<Constraint, 'tolerance'> & { tolerance: string };
+
+const DEFAULT_TOLERANCE = 0.01;
+
+function parseTolerance(input: string): number {
+    const text = input.trim();
+    if (!text) return DEFAULT_TOLERANCE;
+    return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
+}
+
+function formatDiagnostic(value: number): string {
+    const fixed = value.toFixed(4);
+    return Number(fixed) === value ? fixed : String(value);
+}
 
 interface ConstraintResult {
     constraintId: string;
@@ -83,7 +97,13 @@ const OPERATORS: { value: ConstraintOperator; label: string }[] = [
 ];
 
 export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results, modelSource }) => {
-    const [constraints, setConstraints] = useState<Constraint[]>([]);
+    const [drafts, setDrafts] = useState<ConstraintDraft[]>([]);
+    // Keep inactive edits for switching operators, but evaluate and export only active settings.
+    const constraints = useMemo<Constraint[]>(() => drafts.map(({ tolerance, ...draft }) => ({
+        ...draft,
+        value: draft.operator === 'constant' ? `Initial(${draft.observable})` : draft.value,
+        ...(operatorUsesTolerance(draft.operator) ? { tolerance: parseTolerance(tolerance) } : {}),
+    })), [drafts]);
     const nextConstraintIdRef = useRef(1);
     const [manualVerifiedResults, setManualVerifiedResults] = useState<{
         resultsRef: SimulationResults | null | undefined;
@@ -101,7 +121,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
     if (prevObservableKey !== observableKey) {
         setPrevObservableKey(observableKey);
         const validSet = new Set(observableNames);
-        setConstraints((prev) => {
+        setDrafts((prev) => {
             const next = prev.filter((c) => validSet.has(c.observable));
             return next.length === prev.length ? prev : next;
         });
@@ -110,26 +130,26 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
 
     // Add a new constraint
     const addConstraint = useCallback(() => {
-        const newConstraint: Constraint = {
+        const newConstraint: ConstraintDraft = {
             id: `constraint_${Date.now()}_${nextConstraintIdRef.current++}`,
             observable: observableNames[0] || '',
             operator: '<',
             value: '100',
-            tolerance: 0.01,
+            tolerance: String(DEFAULT_TOLERANCE),
         };
-        setConstraints(prev => [...prev, newConstraint]);
+        setDrafts(prev => [...prev, newConstraint]);
         setManualVerifiedResults(null);
     }, [observableNames]);
 
     // Remove a constraint
     const removeConstraint = useCallback((id: string) => {
-        setConstraints(prev => prev.filter(c => c.id !== id));
+        setDrafts(prev => prev.filter(c => c.id !== id));
         setManualVerifiedResults(null);
     }, []);
 
     // Update a constraint
-    const updateConstraint = useCallback((id: string, field: keyof Constraint, value: string | number | undefined) => {
-        setConstraints(prev => prev.map(c =>
+    const updateConstraint = useCallback((id: string, field: keyof ConstraintDraft, value: string) => {
+        setDrafts(prev => prev.map(c =>
             c.id === id ? { ...c, [field]: value } : c
         ));
         setManualVerifiedResults(null);
@@ -213,7 +233,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         const usesTolerance = operatorUsesTolerance(constraint.operator);
         const rawTolerance = constraint.tolerance;
         const tolerance =
-            rawTolerance === undefined || Number.isNaN(rawTolerance) ? 0.01 : rawTolerance;
+            rawTolerance ?? DEFAULT_TOLERANCE;
         if (usesTolerance && (!Number.isFinite(tolerance) || tolerance < 0)) {
             return {
                 constraintId: constraint.id,
@@ -231,7 +251,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                     constraintId: constraint.id,
                     passed: false,
                     failedAt: timePoint,
-                    message: `Failed at t=${Number(timePoint).toFixed(4)}: ${constraint.observable} is non-finite`,
+                    message: `Failed at t=${formatDiagnostic(timePoint)}: ${constraint.observable} is non-finite`,
                 };
             }
             let passes = false;
@@ -261,13 +281,13 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
 
             if (!passes) {
                 const expectedStr = constraint.operator === 'constant'
-                    ? `constant (initial = ${initialOwnValue.toFixed(4)})`
+                    ? `constant (initial = ${formatDiagnostic(initialOwnValue)})`
                     : `${constraint.operator} ${targetValue}`;
                 return {
                     constraintId: constraint.id,
                     passed: false,
                     failedAt: timePoint,
-                    message: `Failed at t=${Number(timePoint).toFixed(4)}: ${constraint.observable} = ${currentValue.toFixed(4)}, expected ${expectedStr}`,
+                    message: `Failed at t=${formatDiagnostic(timePoint)}: ${constraint.observable} = ${formatDiagnostic(currentValue)}, expected ${expectedStr}`,
                 };
             }
         }
@@ -279,22 +299,6 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         };
     }, [results]);
 
-    // Auto-compute verification results when active simulation results and constraints exist.
-    // Clears automatically whenever simulation results become null/empty or constraints are pruned.
-    const computedVerificationResults = useMemo<ConstraintResult[]>(() => {
-        if (!results || !results.data || results.data.length === 0 || constraints.length === 0) {
-            return [];
-        }
-        return constraints.map(evaluateConstraint);
-    }, [constraints, evaluateConstraint, results]);
-
-    const verificationResults = useMemo<ConstraintResult[]>(() => {
-        if (manualVerifiedResults && manualVerifiedResults.resultsRef === results) {
-            return manualVerifiedResults.items;
-        }
-        return computedVerificationResults;
-    }, [computedVerificationResults, manualVerifiedResults, results]);
-
     const validationById = useMemo(() => {
         const map = new Map<string, VerificationConstraintValidation>();
         for (const constraint of constraints) {
@@ -302,6 +306,24 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         }
         return map;
     }, [constraints, observableNames]);
+
+    // Auto-compute verification results when active simulation results and constraints exist.
+    // Clears automatically whenever simulation results become null/empty or constraints are pruned.
+    const computedVerificationResults = useMemo<ConstraintResult[]>(() => {
+        if (!results || !results.data || results.data.length === 0 || constraints.length === 0) {
+            return [];
+        }
+        return constraints
+            .filter(c => !validationById.get(c.id)?.toleranceError)
+            .map(evaluateConstraint);
+    }, [constraints, evaluateConstraint, results, validationById]);
+
+    const verificationResults = useMemo<ConstraintResult[]>(() => {
+        if (manualVerifiedResults && manualVerifiedResults.resultsRef === results) {
+            return manualVerifiedResults.items;
+        }
+        return computedVerificationResults;
+    }, [computedVerificationResults, manualVerifiedResults, results]);
 
     const validationErrors = useMemo(() => {
         const messages: string[] = [];
@@ -338,7 +360,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             observable: constraint.observable,
             operator: constraint.operator,
             value: constraint.value,
-            tolerance: constraint.tolerance ?? 0.01,
+            tolerance: constraint.tolerance ?? '',
             passed: result?.passed ?? false,
             failed_at: result?.failedAt ?? '',
             message: result?.message ?? 'Not verified',
@@ -419,7 +441,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                             {(() => {
                                 // Optimization: Build a lookup map to avoid O(N^2) search inside the map loop
                                 const resultsMap = new Map(verificationResults.map(r => [r.constraintId, r]));
-                                return constraints.map((constraint) => {
+                                return constraints.map((constraint, index) => {
                                     const result = resultsMap.get(constraint.id);
                                     const validation = validationById.get(constraint.id);
                                     const usesTolerance = operatorUsesTolerance(constraint.operator);
@@ -461,19 +483,11 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                         </td>
                                         <td className="p-2">
                                             <Input
-                                                type="number"
-                                                value={usesTolerance ? (constraint.tolerance ?? '') : ''}
-                                                placeholder={usesTolerance ? '0.01' : 'N/A'}
-                                                onChange={(e) => {
-                                                    const raw = e.target.value.trim();
-                                                    updateConstraint(
-                                                        constraint.id,
-                                                        'tolerance',
-                                                        raw === '' ? undefined : Number(raw),
-                                                    );
-                                                }}
-                                                step="0.001"
-                                                min="0"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={usesTolerance ? drafts[index].tolerance : ''}
+                                                placeholder={usesTolerance ? String(DEFAULT_TOLERANCE) : 'N/A'}
+                                                onChange={(e) => updateConstraint(constraint.id, 'tolerance', e.target.value)}
                                                 disabled={!usesTolerance}
                                                 title={usesTolerance ? 'Relative tolerance for equality/constant check' : "Tolerance only applies to '=' and 'Constant' constraints"}
                                                 className={`w-20 ${validation?.toleranceError ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''}`}
