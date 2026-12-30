@@ -532,3 +532,46 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.7s`)
 - `npm run build:quick && npm run build:verify`: PASS (`117` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-28` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-30
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-30` stacked on `perf-ux/daily-opt-2026-12-29` (`0c29489a`, PR `#1243`)
+- **Deduplication**: Avoided all files modified by open non-stack PRs `#1246`–`#1244`, `#1242`, `#1238`–`#1236`, `#1234`–`#1232`, `#1230`–`#1224`, `#1222`, `#1218`, `#1217`, and `#1215` (including `App.tsx`, `components/EditorPanel.tsx`, `components/ResultsChart.tsx`, `components/ShareModal.tsx`, `components/SimulationControls.tsx`, `components/tabs/{ABCSMC,Bifurcation,FIM,FluxAnalysis,NetworkAnalysis,PKPD,ParameterEstimation,ParameterScan,ProfileLikelihood,Rules,SobolSensitivity,TemporalAnalysis,TrajectoryExplorer,Verification,VersionHistory}Tab.tsx`, `services/visualization/{applyCytoscapeRuleOverlay,buildRuleOverlays,compactRuleBuilder,speciesGraphUtils}.ts`, `services/{bng3Loader,bnglWorker,parseBNGL}.ts`, `package.json`, `package-lock.json`).
+
+### Influence Graph, Designer Mode & Steady State Chunk-Splitting Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-29`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Live Chromium non-Cytoscape JS transferred opening `Network → Influence` (5-round median) | 44,158 B | 14,809 B | **-29,349 B (-66.5%)** |
+| Live Chromium JS transferred opening `Designer Mode` (5-round median) | 46,792 B | 32,007 B | **-14,785 B (-31.6%)** |
+| `DesignerPanelContent-*.js` chunk (raw / gzip, Vite build) | 46.79 kB / 12.70 kB | 32.00 kB / 9.53 kB | **-14.79 kB (-31.6% raw) / -3.17 kB (-25.0% gzip)** |
+| `SteadyStateTab-*.js` chunk (raw / gzip, Vite build; `BarChart` `20.61 kB` deferred when no results exist) | 6.87 kB / 2.92 kB | 6.10 kB / 2.60 kB | **-0.77 kB (-11.2% raw) / -0.32 kB (-11.0% gzip)** |
+| Main entry chunk `index-*.js` (raw / gzip, Vite build) | 383.68 kB / 119.42 kB | 382.66 kB / 118.85 kB | **-1.02 kB (-0.3% raw) / -0.57 kB (-0.5% gzip)** |
+| Cold-load `DOMContentLoaded` / interactive (5-round interleaved median) | 43.24 ms / 79.34 ms | 44.51 ms / 80.21 ms | **+1.27 ms / +0.87 ms (parity)** |
+
+#### Changes
+1. **Extract BNG3-first `InfluenceGraphTab` with deferred local fallback (`components/tabs/InfluenceGraphTab.tsx`, `components/VisualizationPanel.tsx`, `components/VisualizationPanelSecondaryTabs.tsx`, `tests/ui/InfluenceGraphTabPerf.spec.tsx`)**:
+   - Moved ~115 lines of `rinf` + local influence graph orchestration out of the main entry chunk (`VisualizationPanel.tsx`) into a lazy `InfluenceGraphTab` chunk.
+   - Waits for BNG3 WASM `exportText('rinf', ...)` when a Web Worker and model source are available, dynamically importing `buildRuleOverlays` + `computeInfluence` (and their transitive `SpeciesGraph` / `SpeciesGraphParser` / `speciesGraphUtils` chunks totaling `32.4 kB`) only on fallback — eliminating `29.3 kB` (`-66.5%`) of wasted JS transfer and preventing double Cytoscape mounts.
+2. **Lazy-load `SteadyStateBarChart` and `DesignerIndraPanel` (`components/charts/SteadyStateBarChart.tsx`, `components/tabs/SteadyStateTab.tsx`, `components/DesignerIndraPanel.tsx`, `components/DesignerPanelContent.tsx`)**:
+   - Split Recharts `BarChart` out of `SteadyStateTab` behind `React.lazy` + `Suspense` so `BarChart` (`20.61 kB`) is not fetched when opening Steady State before results exist, and replaced the default Recharts tooltip with a dark-safe `SteadyStateTooltip`.
+   - Split `INDRA NLP`, `INDRA Database`, and `INDRA Guide` UI + handlers (`15.55 kB` raw / `4.36 kB` gzip) into `DesignerIndraPanel.tsx` behind `React.lazy` + `Suspense`, cutting initial `Designer Mode` JS transfer by `-31.6%` (`-14.79 kB` raw / `-25.0%` gzip).
+
+### Playwright UX, Live Theme Sync & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` interactive views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| Stale `InfluenceGraphViewer` Cytoscape canvas (and `HeatmapChart` cell borders) on live light ↔ dark toggle because `useTheme()` kept unshared per-component state | `1852/3 → 1852/3` px (0% updated) | **`1852/3 → 0/1851` px (`1440×900`) & `2043/5 → 0/2042` px (`1280×720`)** | Synchronized `hooks/useTheme.ts` across all mounted consumers via shared listeners + `MutationObserver`, extracted `getInfluenceGraphStyles(isDark)`, and restyled `InfluenceGraphViewer` in place via `cy.style(...).update()` without destroying layout/zoom. |
+| Unreadable dark-mode `SteadyStateTab` bar-chart tooltip (`#e2e8f0` label on `#ffffff` default Recharts tooltip, `1.3:1` contrast) & invisible dark hover cursor | `rgb(255,255,255)` bg + `slate-200` label | **Dark `bg-slate-800` + `text-slate-100` tooltip & `currentColor` hover cursor** | Implemented custom `SteadyStateTooltip` and theme-aware `cursor={{ fill: 'currentColor', fillOpacity: 0.08 }}` in `components/charts/SteadyStateBarChart.tsx`, and raised muted captions in `SteadyStateTab.tsx` to `text-slate-600 dark:text-slate-300`. |
+| WCAG 2.5.3 `label-content-name-mismatch` on `InfluenceGraphViewer` `"Clear selection"` button (`aria-label="Clear node selection"`), missing `type="button"` on toolbar/header controls, and hover-only `Tooltip` | Present across 4 components | **Fixed** | Aligned accessible name to `aria-label="Clear selection of rule node"` + `type="button"` (`InfluenceGraphViewer.tsx`), added explicit `type="button"` in `Header.tsx` and `VisualizationPanel.tsx`, and added `group-focus-within:opacity-100` in `components/ui/Tooltip.tsx`. |
+| Post-fix live Playwright + axe + canvas + dark-tooltip verification matrix (`light` & `dark` × `1440x900` & `1280x720`) | 2 live dark-mode defects + 1 a11y mismatch | **4/4 PASS (0 axe violations / 0 console errors / 0 overflow)** | Verified live across Influence Graph live light↔dark canvas toggle, Steady State post-run hover tooltip, and Designer Mode INDRA NLP + INDRA Guide modal. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 16 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 121`, `types: 144 -> 139`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`133/133` files, `1186/1186` tests, including `tests/ui/InfluenceGraphTabPerf.spec.tsx`, `tests/hooks/useTheme.spec.ts`, `tests/ui/GraphViewerAccessibility.spec.tsx`, and `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.6s`)
+- `npm run build:quick && npm run build:verify`: PASS (`119` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-29` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
