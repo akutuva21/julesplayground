@@ -106,6 +106,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
           label: node.ruleName,
           expression: node.ruleExpression,
           ruleIndex: node.ruleIndex,
+          nodeIndex: idx,
         },
       })),
       ...graphData.edges.map((edge, idx) => ({
@@ -230,7 +231,9 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
 
     // Click handler for node selection
     cy.on('tap', 'node', (event) => {
-      const nodeId = event.target.data('ruleIndex') as number;
+      // Select by graph node position: forward/reverse nodes of a reversible
+      // rule share one ruleIndex and must remain individually selectable.
+      const nodeId = event.target.data('nodeIndex') as number;
       setSelectedNode(prev => prev === nodeId ? null : nodeId);
     });
 
@@ -298,7 +301,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
 
     if (selectedNode === null) return;
 
-    const nodeEl = cy.nodes().filter(n => n.data('ruleIndex') === selectedNode);
+    const nodeEl = cy.nodes().filter(n => n.data('nodeIndex') === selectedNode);
     if (nodeEl.length === 0) return;
 
     cy.elements().addClass('influence-dimmed');
