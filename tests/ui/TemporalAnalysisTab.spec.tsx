@@ -42,3 +42,18 @@ it.each([
   await waitFor(() => expect(screen.getByText('Active Channels')).toBeTruthy());
   expect(analyze.mock.lastCall?.[1].analysisOptions.channel_names).toEqual(expected);
 });
+
+it('counts and draws every firing in a sparse window of a dense channel', () => {
+  renderLog(Array(4000).fill(0));
+  const svg = screen.getByRole('img', { name: /piano roll/i });
+  const ticks = () => svg.querySelectorAll('line[stroke-width="1.25"]').length;
+  expect(ticks()).toBeLessThanOrEqual(3000);
+  fireEvent.change(screen.getByLabelText(/window end time/), { target: { value: '8' } });
+  expect(ticks()).toBe(8);
+  expect(svg.querySelector('rect + text')?.textContent).toBe('8');
+  fireEvent.change(screen.getByLabelText(/window start time/), { target: { value: '4' } });
+  expect(ticks()).toBe(5);
+  expect(svg.querySelector('rect + text')?.textContent).toBe('5');
+  fireEvent.click(screen.getByRole('button', { name: /Reset zoom/ }));
+  expect(svg.querySelector('rect + text')?.textContent).toBe((4000).toLocaleString());
+});

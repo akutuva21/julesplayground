@@ -10,6 +10,8 @@ import { createStructuredAnalysisResultsExportDescriptor } from '../../services/
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
+const MAX_TICKS_PER_CHANNEL = 3000;
+
 interface TemporalAnalysisTabProps {
   model: BNGLModel | null;
   results: SimulationResults | null;
@@ -333,7 +335,8 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
             Reaction Firing Piano Roll
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-300 mb-3">
-            Each row is a reaction channel. Vertical ticks mark individual firing events from BNG3 SSA.
+            Each row counts firings in the selected window. Dense rows show up to {MAX_TICKS_PER_CHANNEL.toLocaleString()} sampled ticks.
+            Zoom in to see individual events.
           </p>
           {(() => {
             const tFullMin = 0;
@@ -428,7 +431,12 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
                     })}
                     {visibleReactions.map(([rxnIdx, name], row) => {
                       const y = row * rowStride + 10;
-                      const times = pianoRollData.reactionTimes.get(rxnIdx) || [];
+                      const times = pianoRollData.reactionTimes.get(rxnIdx) ?? [];
+                      const inWindow = zoom ? times.filter(t => t >= tMin && t <= tMax) : times;
+                      const ticks = inWindow.length > MAX_TICKS_PER_CHANNEL
+                        ? Array.from({ length: MAX_TICKS_PER_CHANNEL }, (_, i) =>
+                            inWindow[Math.floor(i * (inWindow.length - 1) / (MAX_TICKS_PER_CHANNEL - 1))])
+                        : inWindow;
                       const color = CHART_COLORS[row % CHART_COLORS.length];
                       return (
                         <g key={`rxn-${rxnIdx}`}>
@@ -437,12 +445,9 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
                           </text>
                           <rect x={110} y={y} width={845} height={rowH} fill={row % 2 === 0 ? '#f8fafc' : '#f1f5f9'} opacity={0.75} rx={2} />
                           <text x={962} y={y + rowH / 2 + 4} textAnchor="start" fontSize="10" fill="#64748b">
-                            {times.length.toLocaleString()}
+                            {inWindow.length.toLocaleString()}
                           </text>
-                          {(times.length > 3000
-                            ? times.filter((_, i) => i % Math.ceil(times.length / 3000) === 0)
-                            : times
-                          ).filter((t) => t >= tMin && t <= tMax).map((t, i) => {
+                          {ticks.map((t, i) => {
                             const x = 110 + ((t - tMin) / Math.max(1e-12, tMax - tMin)) * 845;
                             return (
                               <line key={i} x1={x} y1={y + 2} x2={x} y2={y + rowH - 2} stroke={color} strokeWidth={1.25} opacity={0.8} />
