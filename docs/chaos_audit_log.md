@@ -454,3 +454,29 @@ simulate({method=>"ode",t_end=>0.0000008,n_steps=>80})
 | Medium | Set tolerance to 0 and run. Failure Details said “Failed at t=0.0000: FreeA = 100.0000, expected constant (initial = 100.0000)”. | `d158dc8e` shows t=1e-8 and FreeA = 99.99999200000084. The exported diagnostic uses the same precision. |
 
 **Local checks.** Six new cases failed on base. All 19 focused, 1,205 fast and 933 full safe tests passed after fixes. Type-check, changed-file ESLint, suppression and Knip budgets, quick build, dist verification (104 JS chunks and seven WASM artifacts), Chromium WASM smoke and targeted browser replay passed. Workspace lint reported 167 errors outside the changed files. Full Knip reported existing unused code.
+
+## 2026-12-30 — SSA firing logs and temporal analysis
+
+**Seed** `2026-12-30-8007e0141c13160b` (New York date and eight random bytes). Starting at counter 0, hash `seed-counter` with SHA-256 and take the first unsigned big-endian 32 bits modulo the remaining choices. The entry draw from blank, gallery, partial, share and narrow selected **blank**. Draw without replacement from editor, solvers, analysis, visuals, sharing and tool initialization. Chromium ran against a local Vite preview of #1246 at `9c5c3314`. Reviewed descriptions and file lists for all 29 open PRs. #1218 covers temporal setup guidance. These four issues concern completed results.
+
+### Journey in draw order
+
+1. Cleared Monaco at 1440×900. Loaded the A/B binding and catalysis model from the December 29 entry with `t_end=>40,n_steps=>80`. Ran ODE, SSA, NFsim, PLA, PSA and Auto. Each rendered three curves. Switched to Network during a run. Raised A0/B0 to 5,000,000/4,000,000, edited kf during SSA and cancelled. The cancellation toast appeared and Run re-enabled. Undid and redid the edit, restored the small model and double-clicked ODE Run.
+2. `npm run test:tool-init` passed ODE, SSA and NFsim on the same server. No `test:mcp-conformance` script. Catalog requests used local fixtures throughout.
+3. Moved a slider, edited kf from 0.1 to 5, renamed PhosA and ran directly. Curves and legend updated. Malformed BNGL cleared three curves and disabled Run. The trace contained four intentional parser diagnostics (lines 4, 4, 7 and 10) and their worker error. No uncaught page errors or failed requests. Opened Designer and renamed the document.
+4. Ran a 1D scan, steady state, local sensitivity, fitting, bifurcation, What-If comparison and temporal SSA. Checked model switches for leftover labels. Inspected Sobol, Profile Likelihood, ABC-SMC, Flux, Verification, PK/PD and Jupyter controls. The separate temporal stress test below exercised both SSA and channel analysis.
+5. Hid a legend entry (three curves to two), changed scale and drag-zoomed. Exercised Contact, Regulatory, Rules, Influence, Reaction analysis and Rule Cartoons. Switched the 426-model UMAP between 2D and 3D and ran a trajectory ensemble.
+6. Saved, compared and restored versions. A shared kf of 0.42 survived navigation and reload. Exported and re-imported BNGL and SBML. Exported NET, ODE and a chart with GDAT. Reused the GDAT in Parameter Estimation (81 time points, three matching observables, RMSE 1.16e-7). At 1024×680, Time Courses, Network and Network with Explorer had no detected horizontal overflow. Toggled dark mode.
+
+### Temporal reproducer and rebuilt Chromium replay
+
+Create 26 independent molecule types `S0()` through `S25()`. Set parameter `k 1`, seed S0 with 9000 and the others with 10 each. Add `Molecules Remain S0()` and one rule per index, e.g. `loss0: S0() -> 0 k`. Append `simulate({method=>"ssa",t_end=>20,n_steps=>40,seed=>42})` after the model. Parse, open Temporal, click **Run SSA with Firing Log** then **Analyze Information Flow**. No console errors on either replay.
+
+| Severity | Reproduction and evidence on base | Rebuilt result |
+|---|---|---|
+| High | Export Full result. Every CSV and JSON event claimed propensity 1, even as S0 depleted. The binary record contains only time, reaction index and rule index. | `ec146111` leaves the CSV field blank and omits the JSON property for all 9,250 events. Recorded values remain exportable. |
+| High | Read BNG3 Channels and Active Channels, then compare the JSON summary. Both views reported 27 total and 26 active for 26 reactions. | `a819b732` reports 26 and 26. Tests also cover inactive and higher-index channels. |
+| High | Choose Show all 26. Focus the End slider and press Home (end about 0.010129). Current view contained 101 loss0 events among 103 total. The row drew 34 ticks and said 9,000 because sampling preceded filtering. | `15ad9cbc` draws and counts 101. Reset restores 9,000 with an explained 3,000-tick display limit. |
+| Medium | At full range with “Showing 25 of 26”, export Current view, then Show all 26 and repeat. Both CSVs included 9,250 events from 26 channels. | `3a6788be` exports 9,240 events from 25 channels by default. Show all and Full result preserve all 9,250. |
+
+**Verification.** Five regression cases failed on the base. Passed 16 focused tests, 1,210 fast tests, 933 full safe tests, Chromium WASM smoke, type-check, changed-file ESLint (five warnings), suppression and dead-code budgets, quick build and dist verification (104 JS chunks and seven WASM artifacts). Compared exported rows before and after the rebuild. All event indices, times and channel indices matched. Workspace lint reported 167 errors outside modified files. Full Knip reported existing unused code.
