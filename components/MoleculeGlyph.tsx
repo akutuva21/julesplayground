@@ -32,17 +32,17 @@ export const MoleculeGlyph: React.FC<MoleculeGlyphProps> = ({ molecule, showBond
       >
         {molecule.name}
       </div>
-      <div className="flex w-44 flex-wrap items-center justify-center gap-1 rounded-b-md border p-2 bg-white dark:bg-slate-900 dark:bg-slate-800">
+      <div className="flex w-44 flex-wrap items-center justify-center gap-1 rounded-b-md border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-800">
         {molecule.components.map((component, idx) => (
           <div key={`${component.name}-${idx}`} className="flex flex-col items-center">
-            <div className={`rounded-md border px-2 py-1 text-xs ${component.role === 'context' ? 'bg-slate-100 text-slate-500 dark:text-slate-300 dark:bg-slate-800/60 dark:text-slate-300' : 'bg-white dark:bg-slate-900 dark:bg-slate-800'}`}>
+            <div className={`rounded-md border px-2 py-1 text-xs ${component.role === 'context' ? 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-700/60 dark:text-slate-200' : 'border-slate-200 bg-white text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100'}`}>
               <span className="font-semibold">{component.name}</span>
               {component.state && <span className="ml-1 text-slate-600 dark:text-slate-300">~{component.state}</span>}
               {showBondLabels && component.bondLabel && (
                 <span className="ml-1 text-amber-700 dark:text-amber-300 font-mono text-[11px]">{component.bondLabel}</span>
               )}
             </div>
-            <div className="mt-1 text-xs text-slate-400">{glyphForRequirement(component.bondRequirement)}</div>
+            <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">{glyphForRequirement(component.bondRequirement)}</div>
           </div>
         ))}
       </div>

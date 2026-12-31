@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTheme } from '../hooks/useTheme';
 
 interface FIMHeatmapProps {
   correlations: number[][];
@@ -15,6 +16,9 @@ export const FIMHeatmap: React.FC<FIMHeatmapProps> = ({
   ariaLabel = 'FIM heatmap',
   normalizeScale = false,
 }) => {
+  const [theme] = useTheme();
+  const isDark = theme === 'dark';
+  const cellStroke = isDark ? '#334155' : '#eee';
   const n = paramNames.length;
   const marginLeft = 100;
   const marginTop = 120;
@@ -58,7 +62,7 @@ export const FIMHeatmap: React.FC<FIMHeatmapProps> = ({
                 width={cellSize}
                 height={cellSize}
                 fill={colorFor(val)}
-                stroke="#eee"
+                stroke={cellStroke}
               />
               <title>{`${paramNames[i]} vs ${paramNames[j]}: ${formatCellValue(val)}`}</title>
             </g>

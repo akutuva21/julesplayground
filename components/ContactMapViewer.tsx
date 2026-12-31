@@ -804,11 +804,13 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
     };
     cy.nodes().filter(n => !n.data('parent')).forEach(node => assignIds(node.id(), null, rootIndex++));
     let graphml = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:y="http://www.yworks.com/xml/graphml" xmlns:yed="http://www.yworks.com/xml/yed/3">\n<key id="d0" for="node" yfiles.type="nodegraphics"/>\n<key id="d1" for="edge" yfiles.type="edgegraphics"/>\n  <graph edgedefault="directed" id="G">\n`;
-    const nodeColors: any = {
+    // yED opens GraphML on a light canvas with black node labels (#000000),
+    // so keep exported node fills on the legible light palette even in dark mode.
+    const nodeColors: Record<string, string> = {
       molecule: '#D2D2D2',
-      component: isDark ? '#1e293b' : '#FFFFFF',
+      component: '#FFFFFF',
       state: '#FFCC00',
-      compartment: isDark ? '#1e1b4b' : '#eef2ff',
+      compartment: '#eef2ff',
     };
     const generateNodeXML = (nodeId: string, indent: string = '    '): string => {
       const node = cy.getElementById(nodeId);
