@@ -100,8 +100,11 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       }
 
       const reactionsList = results?.expandedReactions || model?.reactions || [];
-      const uniqueIndices = new Set<number>(firingLog.map((e) => e.reactionIndex));
-      const channelNames = Array.from({ length: Math.max(reactionsList.length, ...uniqueIndices, 0) + 1 }, (_, i) => {
+      const channelCount = firingLog.reduce(
+        (count, event) => Math.max(count, event.reactionIndex + 1),
+        reactionsList.length,
+      );
+      const channelNames = Array.from({ length: channelCount }, (_, i) => {
         const rxn = reactionsList[i] as { name?: string } | undefined;
         return rxn?.name || `R${i + 1}`;
       });
