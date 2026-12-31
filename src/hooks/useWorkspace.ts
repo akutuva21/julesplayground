@@ -37,8 +37,42 @@ const EMPTY_WORKSPACE_SNAPSHOT: WorkspaceSnapshot = {
   simulationControlsByPath: {},
 };
 
+const WORKSPACE_DB_NAME = 'bng-playground-workspace-db';
+const WORKSPACE_SETTINGS_STORAGE_KEY = 'bng-workspace-settings';
+
 let loadedWorkspaceManager: WorkspaceManager | null = null;
 let workspaceManagerPromise: Promise<WorkspaceManager> | null = null;
+let workspaceInitialized = false;
+const managerReadyListeners = new Set<(mgr: WorkspaceManager) => void>();
+
+async function hasPersistedWorkspaceState(): Promise<boolean> {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(WORKSPACE_SETTINGS_STORAGE_KEY) !== null) {
+      return true;
+    }
+  } catch {
+    // Ignore storage access restrictions and fall through to IndexedDB check.
+  }
+
+  if (typeof indexedDB === 'undefined') {
+    return false;
+  }
+
+  const idbWithDatabases = indexedDB as IDBFactory & {
+    databases?: () => Promise<Array<{ name?: string }>>;
+  };
+  if (typeof idbWithDatabases.databases !== 'function') {
+    // Fail open on browsers without indexedDB.databases() so persisted recents still hydrate.
+    return true;
+  }
+
+  try {
+    const dbs = await idbWithDatabases.databases();
+    return dbs.some((db) => db.name === WORKSPACE_DB_NAME);
+  } catch {
+    return true;
+  }
+}
 
 function loadWorkspaceManager(): Promise<WorkspaceManager> {
   if (loadedWorkspaceManager) {
@@ -48,6 +82,11 @@ function loadWorkspaceManager(): Promise<WorkspaceManager> {
     workspaceManagerPromise = import('../../services/workspace/workspaceManager').then(
       ({ workspaceManager }) => {
         loadedWorkspaceManager = workspaceManager;
+        if (!workspaceInitialized) {
+          workspaceInitialized = true;
+          void workspaceManager.initialize();
+        }
+        managerReadyListeners.forEach((listener) => listener(workspaceManager));
         return workspaceManager;
       },
     );
@@ -206,15 +245,23 @@ export function useWorkspace(options?: UseWorkspaceOptions) {
     let unsubSnapshot: (() => void) | undefined;
     let unsubNotice: (() => void) | undefined;
 
+    const attachManager = (mgr: WorkspaceManager) => {
+      if (disposed || unsubSnapshot) return;
+      unsubSnapshot = mgr.subscribe(setSnapshot);
+      unsubNotice = mgr.onNotice((notice) => {
+        onNoticeRef.current?.(notice);
+      });
+      setSnapshot(mgr.getSnapshot());
+    };
+
+    managerReadyListeners.add(attachManager);
+
     const hydrateWorkspace = () => {
-      void loadWorkspaceManager().then((mgr) => {
-        if (disposed) return;
-        unsubSnapshot = mgr.subscribe(setSnapshot);
-        unsubNotice = mgr.onNotice((notice) => {
-          onNoticeRef.current?.(notice);
+      void hasPersistedWorkspaceState().then((hasPersisted) => {
+        if (disposed || !hasPersisted) return;
+        void loadWorkspaceManager().then((mgr) => {
+          attachManager(mgr);
         });
-        setSnapshot(mgr.getSnapshot());
-        void mgr.initialize();
       });
     };
 
@@ -225,7 +272,7 @@ export function useWorkspace(options?: UseWorkspaceOptions) {
     let idleId: number | null = null;
     let timerId: number | null = null;
     if (loadedWorkspaceManager) {
-      hydrateWorkspace();
+      attachManager(loadedWorkspaceManager);
     } else if (typeof win.requestIdleCallback === 'function') {
       idleId = win.requestIdleCallback(hydrateWorkspace, { timeout: 500 });
     } else {
@@ -234,6 +281,7 @@ export function useWorkspace(options?: UseWorkspaceOptions) {
 
     return () => {
       disposed = true;
+      managerReadyListeners.delete(attachManager);
       if (idleId !== null) win.cancelIdleCallback?.(idleId);
       if (timerId !== null) window.clearTimeout(timerId);
       unsubSnapshot?.();
