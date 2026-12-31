@@ -209,6 +209,72 @@ describe('ResultsExportDialogBody default scope fallback & TrajectoryExplorerTab
 });
 
 describe('PKPDTab input validation and dosing sync', () => {
+  const plasma = {
+    headers: ['time', 'C_plasma'],
+    data: [{ time: 0, C_plasma: 33 }, { time: 10, C_plasma: 12 }],
+  };
+
+  function setupPK() {
+    const analyze = vi.spyOn(bnglService, 'analyze').mockResolvedValue({
+      analysis: 'nca',
+      result: { cmax: 33, tmax: 0, auc0Last: 225, auc0Inf: 250, tHalf: 4.1, clF: 0.4, vss: 3, mrt: 6 },
+    } as never);
+    vi.spyOn(bnglService, 'parse').mockResolvedValue(SAMPLE_MODEL);
+    const onCodeChange = vi.fn();
+    const props = { model: SAMPLE_MODEL, onCodeChange, onSimulate: vi.fn(), isSimulating: false };
+    const view = (modelSource: string, results: SimulationResults | null) => (
+      <PKPDTab {...props} modelSource={modelSource} results={results} />
+    );
+    const { rerender } = render(view(SAMPLE_SOURCE, null));
+    const generate = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Generate Model' }));
+      await waitFor(() => expect(onCodeChange).toHaveBeenCalledOnce());
+      const source = onCodeChange.mock.calls[0][0];
+      rerender(view(source, plasma));
+      return source;
+    };
+    return { analyze, generate, update: (source: string, result: SimulationResults | null) => rerender(view(source, result)) };
+  }
+
+  const exportButton = () => screen.queryByRole('button', { name: 'Export PK/PD analysis' });
+
+  it('does not turn unrelated simulations into PK data, even with a matching observable name', async () => {
+    const { analyze, update } = setupPK();
+    update(SAMPLE_SOURCE, plasma);
+    await Promise.resolve();
+    expect(analyze).not.toHaveBeenCalled();
+    expect(exportButton()).toBeNull();
+    expect(screen.getByRole('status').textContent).toMatch(/Generate Model/);
+  });
+
+  it('keeps NCA and exports tied to the generated dose and completed source', async () => {
+    const { analyze, generate, update } = setupPK();
+    const source = await generate();
+    await screen.findByText('Cmax');
+    expect(exportButton()).toBeTruthy();
+    const dose = screen.getByLabelText(/Dose \(mg\)/);
+    fireEvent.change(dose, { target: { value: '250' } });
+    await Promise.resolve();
+    expect(analyze).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Cmax')).toBeNull();
+    expect(exportButton()).toBeNull();
+    fireEvent.change(dose, { target: { value: '100' } });
+    expect(exportButton()).toBeTruthy();
+    update(source, null);
+    expect(screen.queryByText('Cmax')).toBeNull();
+    update(SAMPLE_SOURCE, plasma);
+    expect(exportButton()).toBeNull();
+  });
+
+  it('keeps repeated-dose trajectories available without single-dose NCA', async () => {
+    const { analyze, generate } = setupPK();
+    fireEvent.click(screen.getByText('QD × 7'));
+    await generate();
+    expect(analyze).not.toHaveBeenCalled();
+    expect(exportButton()).toBeTruthy();
+    expect(screen.getByText(/single-dose metrics/i)).toBeTruthy();
+  });
+
   it('rejects negative/zero dose, invalid drug name, and inverted therapeutic window', () => {
     expect(validatePKPDConfig({
       drugName: '123 bad!',

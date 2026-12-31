@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
+import type { PKGeneration } from './tabs/PKPDTab';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
@@ -94,6 +95,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   const [visibleSpecies, setVisibleSpecies] = useState<Set<string>>(() =>
     model ? new Set(model.observables.map((o) => o.name)) : new Set()
   );
+  const [pkGeneration, setPKGeneration] = useState<PKGeneration | null>(null);
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
   const [expressions, setExpressions] = useState<CustomExpression[]>([]);
   const reactionRules = React.useMemo(() => model?.reactionRules ?? [], [model?.reactionRules]);
@@ -641,6 +643,8 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
 
         {activeTab !== 0 && (
           <VisualizationPanelSecondaryTabs
+            pkGeneration={pkGeneration}
+            onPKGenerated={setPKGeneration}
             activeTab={activeTab}
             networkViewMode={networkViewMode}
             setActiveTab={setActiveTab}
