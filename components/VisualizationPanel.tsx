@@ -1,7 +1,11 @@
 import React, { Suspense, lazy, useState } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
-import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
+import {
+  mapBng3RuleInfluenceGraph,
+  type Bng3RuleInfluenceJson,
+  type InfluenceGraphData,
+} from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
 import { getSeedParameters } from '../services/bngl/seedParameters';
 import { getLoadedExpressionMath, loadExpressionMath } from '../services/bngl/expressionEvaluatorCache';
@@ -331,46 +335,9 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
       .exportText('rinf', { outputFormat: 'json', description: 'BNG3 Rule Influence Graph' }, bnglCode)
       .then(({ text }) => {
         if (cancelled || !text.trim()) return;
-        const raw = JSON.parse(text) as {
-          nodes?: Array<{ id: number; label?: string }>;
-          edges?: Array<{ sourceRule?: number; targetRule?: number; source?: number; target?: number; mediatingSpecies?: string }>;
-        };
-        if (!Array.isArray(raw?.nodes) || !Array.isArray(raw?.edges)) return;
-        const nodes = raw.nodes.map((n, idx) => {
-          const ruleIndex = Number(n.id ?? idx);
-          const rule = reactionRules[ruleIndex];
-          const expr = rule
-            ? `${(rule.reactants ?? []).join(' + ') || '0'} -> ${(rule.products ?? []).join(' + ') || '0'}`
-            : String(n.label ?? `Rule_${ruleIndex + 1}`);
-          return {
-            ruleIndex,
-            ruleName: String(n.label ?? rule?.name ?? `Rule_${ruleIndex + 1}`),
-            ruleExpression: expr,
-          };
-        });
-        const grouped = new Map<string, InfluenceEdge>();
-        for (const e of raw.edges) {
-          const sourceRuleIndex = Number(e.sourceRule ?? e.source ?? 0);
-          const targetRuleIndex = Number(e.targetRule ?? e.target ?? 0);
-          const key = `${sourceRuleIndex}->${targetRuleIndex}`;
-          const reason = e.mediatingSpecies ? `Mediating species: ${e.mediatingSpecies}` : 'Rule influence';
-          const existing = grouped.get(key);
-          if (existing) {
-            if (!existing.reasons.includes(reason)) existing.reasons.push(reason);
-          } else {
-            grouped.set(key, {
-              sourceRuleIndex,
-              targetRuleIndex,
-              activation: 1,
-              inhibition: -1,
-              reasons: [reason],
-            });
-          }
-        }
-        setBng3InfluenceGraphState({
-          key: influenceRequestKey,
-          data: { nodes, edges: Array.from(grouped.values()) },
-        });
+        const data = mapBng3RuleInfluenceGraph(JSON.parse(text) as Bng3RuleInfluenceJson, reactionRules);
+        if (!data) return;
+        setBng3InfluenceGraphState({ key: influenceRequestKey, data });
       })
       .catch(() => {
         if (!cancelled) setBng3InfluenceGraphState(null);
