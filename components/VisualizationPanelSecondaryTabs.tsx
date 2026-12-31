@@ -1,4 +1,5 @@
 import React, { lazy } from 'react';
+import type { PKGeneration } from './tabs/PKPDTab';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import type { InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { HelpSection } from './HelpSection';
@@ -41,6 +42,8 @@ export interface VisualizationPanelSecondaryTabsProps {
   simulationMethod?: 'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'nfsim';
   bnglCode?: string;
   modelSource?: string | null;
+  pkGeneration?: PKGeneration | null;
+  onPKGenerated?: (generation: PKGeneration) => void;
   simulationOptions?: SimulationOptions | null;
   modelId?: string | null;
   modelName?: string | null;
@@ -64,6 +67,8 @@ export const VisualizationPanelSecondaryTabs: React.FC<VisualizationPanelSeconda
   simulationMethod,
   bnglCode,
   modelSource,
+  pkGeneration,
+  onPKGenerated,
   simulationOptions,
   modelId,
   modelName,
@@ -543,6 +548,8 @@ export const VisualizationPanelSecondaryTabs: React.FC<VisualizationPanelSeconda
     {activeTab === 22 && (
       <div role="tabpanel" id="viz-tabpanel-22" aria-labelledby="viz-tab-22" aria-label="PK/PD framework" className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <PKPDTab
+          initialGeneration={pkGeneration?.source === modelSource ? pkGeneration : null}
+          onGenerated={onPKGenerated}
           model={model}
           results={results}
           onSimulate={onSimulate}

@@ -15,7 +15,20 @@ import {
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
 
+export interface PKGeneration {
+  source: string;
+  modelType: PKModelType;
+  route: RouteType;
+  drugName: string;
+  doseInput: string;
+  dosingInterval: number;
+  nDoses: number;
+  infusionDurationInput: string;
+}
+
 interface PKPDTabProps {
+  initialGeneration?: PKGeneration | null;
+  onGenerated?: (generation: PKGeneration) => void;
   model: BNGLModel | null;
   results: SimulationResults | null;
   onSimulate: (options: SimulationOptions, modelOverride?: BNGLModel, modelSourceOverride?: string) => void;
@@ -133,21 +146,25 @@ export function validatePKPDConfig(input: {
 }
 
 export const PKPDTab: React.FC<PKPDTabProps> = ({
-  model: _model, results, onSimulate, onCodeChange, isSimulating: _isSimulating, modelSource,
+  results: simulation, onSimulate, onCodeChange, isSimulating, modelSource, initialGeneration, onGenerated,
 }) => {
-  const [modelType, setModelType] = useState<PKModelType>('one_compartment_iv');
-  const [route, setRoute] = useState<RouteType>('iv_bolus');
-  const [drugName, setDrugName] = useState('Drug');
-  const [doseInput, setDoseInput] = useState('100');
-  const [dosingInterval, setDosingInterval] = useState(0);
-  const [nDoses, setNDoses] = useState(1);
-  const [infusionDurationInput, setInfusionDurationInput] = useState('1');
-  const [pkMetrics, setPkMetrics] = useState<PKMetricsUI | null>(null);
+  const [generated, setGenerated] = useState(initialGeneration);
+  const [modelType, setModelType] = useState<PKModelType>(initialGeneration?.modelType ?? 'one_compartment_iv');
+  const [route, setRoute] = useState<RouteType>(initialGeneration?.route ?? 'iv_bolus');
+  const [drugName, setDrugName] = useState(initialGeneration?.drugName ?? 'Drug');
+  const [doseInput, setDoseInput] = useState(initialGeneration?.doseInput ?? '100');
+  const [dosingInterval, setDosingInterval] = useState(initialGeneration?.dosingInterval ?? 0);
+  const [nDoses, setNDoses] = useState(initialGeneration?.nDoses ?? 1);
+  const [infusionDurationInput, setInfusionDurationInput] = useState(initialGeneration?.infusionDurationInput ?? '1');
+  const [analysis, setAnalysis] = useState<{
+    results: SimulationResults;
+    metrics?: PKMetricsUI;
+    error?: string;
+  } | null>(null);
   const [logScale, setLogScale] = useState(true);
   const [therapeuticMinInput, setTherapeuticMinInput] = useState('');
   const [therapeuticMaxInput, setTherapeuticMaxInput] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [generatedSignature, setGeneratedSignature] = useState<string | null>(null);
 
   const handleModelTypeChange = useCallback((nextType: PKModelType) => {
     setModelType(nextType);
@@ -169,8 +186,16 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
     }
   }, [modelType]);
 
-  const currentConfigSignature = `${modelType}|${route}|${drugName.trim()}|${doseInput.trim()}|${dosingInterval}|${nDoses}|${route === 'iv_infusion' ? infusionDurationInput.trim() : ''}`;
-  const scheduleDirty = Boolean(generatedSignature && generatedSignature !== currentConfigSignature);
+  // The shared simulation may belong to any tab or gallery model. Only the
+  // completed source can establish which dosing schedule produced these rows.
+  const sourceMatches = generated && generated.source === modelSource;
+  const scheduleDirty = sourceMatches && (
+    generated.modelType !== modelType || generated.route !== route ||
+    generated.drugName !== drugName.trim() || generated.doseInput !== doseInput ||
+    generated.dosingInterval !== dosingInterval || generated.nDoses !== nDoses ||
+    (route === 'iv_infusion' && generated.infusionDurationInput !== infusionDurationInput)
+  );
+  const results = sourceMatches && !scheduleDirty && !isSimulating ? simulation : null;
 
   const validationErrors = useMemo(
     () => validatePKPDConfig({
@@ -262,7 +287,12 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         });
 
         onCodeChange(result.bnglCode);
-        setGeneratedSignature(currentConfigSignature);
+        const generation = {
+          source: result.bnglCode, modelType, route, drugName: drugName.trim(),
+          doseInput, dosingInterval, nDoses, infusionDurationInput,
+        };
+        setGenerated(generation);
+        onGenerated?.(generation);
 
         // Auto-simulate after generating model so charts populate using the authored dosing actions.
         onSimulate({ method: 'ode', t_end: tEnd, n_steps: 500 }, parsedModel, result.bnglCode);
@@ -270,29 +300,25 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Model generation failed');
     }
-  }, [hasGenerationError, generationErrors, modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval, currentConfigSignature]);
+  }, [hasGenerationError, generationErrors, modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval, doseInput, nDoses, infusionDurationInput, onGenerated]);
 
   // Compute PK metrics from results via BNG3 NCA when Worker/bnglService available
   React.useEffect(() => {
-    if (!results || !results.data || results.data.length === 0) return;
-    if (!Number.isFinite(dose) || dose <= 0) {
-      return;
-    }
-    const obsName =
-      results.headers.find(h => h.toLowerCase().includes('plasma') || h.toLowerCase().includes('c_')) ||
-      results.headers.find(h => h !== 'time') ||
-      '';
-    if (!obsName) return;
-
+    // BNG3 NCA accepts a single dose, not a sequence of timed doses.
+    if (!results?.data.length || nDoses !== 1 || !Number.isFinite(dose) || dose <= 0) return;
+    const obsName = modelType === 'tmdd' ? 'C_drug_free' : 'C_plasma';
     const times = results.data.map(d => d.time);
-    const concs = results.data.map(d => Number(d[obsName] ?? 0));
+    const concs = results.data.map(d => d[obsName]);
     let cancelled = false;
 
     void Promise.resolve().then(async () => {
       if (cancelled) return;
+      if (!results.headers.includes(obsName) || !concs.every(Number.isFinite)) {
+        setAnalysis({ results, error: `Missing concentration data for ${obsName}. Click Generate Model to run again.` });
+        return;
+      }
       if (typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
-        setPkMetrics(null);
-        setError('BNG3 NCA requires the Web Worker BNG3 analyzer.');
+        setAnalysis({ results, error: 'BNG3 NCA requires the Web Worker BNG3 analyzer.' });
         return;
       }
 
@@ -316,7 +342,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
           },
         });
         if (cancelled) return;
-        setPkMetrics({
+        const metrics = {
           Cmax: Number(nca.cmax ?? 0),
           Tmax: Number(nca.tmax ?? 0),
           AUC_0_t: Number(nca.auc0Last ?? 0),
@@ -325,17 +351,17 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
           clearance: Number(nca.clF ?? 0),
           Vss: Number(nca.vss ?? 0),
           MRT: Number(nca.mrt ?? 0),
-        });
+        };
+        setAnalysis({ results, metrics });
       } catch (err) {
         if (cancelled) return;
-        setPkMetrics(null);
-        setError(err instanceof Error ? err.message : String(err));
+        setAnalysis({ results, error: err instanceof Error ? err.message : String(err) });
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [results, dose, modelSource]);
+  }, [results, dose, modelSource, modelType, nDoses]);
 
   // Chart data
   const chartData = useMemo(() => {
@@ -353,7 +379,9 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
   const observableNames = useMemo(() =>
     results?.headers?.filter(h => h !== 'time') || [], [results]);
 
-  const displayedPkMetrics = Number.isFinite(dose) && dose > 0 ? pkMetrics : null;
+  const currentAnalysis = analysis?.results === results ? analysis : null;
+  const displayedPkMetrics = currentAnalysis?.metrics ?? null;
+  const visibleError = error ?? currentAnalysis?.error;
 
   const exportDescriptor = useMemo(() => {
     if (!results || results.data.length === 0) return null;
@@ -479,8 +507,14 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         )}
       </Card>
 
-      {error && (
-        <div role="alert" className="p-2 rounded bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs">{error}</div>
+      {simulation && !sourceMatches && !isSimulating && (
+        <p role="status" className="text-sm text-slate-700 dark:text-slate-300">
+          These results don’t match a PK model generated here. Choose your settings and click Generate Model
+          to replace the editor contents and run the PK model.
+        </p>
+      )}
+      {visibleError && (
+        <div role="alert" className="p-2 rounded bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs">{visibleError}</div>
       )}
 
       {/* Responsive layout: full-width chart above Dosing+Metrics in split panes, 3-column on 2xl */}
@@ -639,7 +673,15 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-600 dark:text-slate-300">Run simulation to compute metrics.</p>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {results && nDoses > 1
+                  ? 'Single-dose metrics do not apply to this schedule. View or export the curve, or select Single dose and click Generate Model.'
+                  : currentAnalysis?.error
+                    ? 'Metrics are unavailable for this run.'
+                    : results || isSimulating
+                      ? 'Waiting for metrics from the simulation.'
+                      : 'Click Generate Model to run the simulation.'}
+              </p>
             )}
             <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700">
               <h4 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Therapeutic Window</h4>
