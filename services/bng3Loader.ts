@@ -920,7 +920,6 @@ export function mapHostResponseToSimulationResults(
         : entry.rule_index !== undefined
           ? { ruleName: `Rule_${entry.rule_index}` }
           : {}),
-      propensity: 1,
     }));
   } else if (typeof firingBuf === 'string' && firingBuf.trim().length > 0) {
     try {

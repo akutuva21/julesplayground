@@ -10,6 +10,9 @@ import { createStructuredAnalysisResultsExportDescriptor } from '../../services/
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
+const MAX_TICKS_PER_CHANNEL = 3000;
+const MAX_DEFAULT_ROWS = 25;
+
 interface TemporalAnalysisTabProps {
   model: BNGLModel | null;
   results: SimulationResults | null;
@@ -100,8 +103,11 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       }
 
       const reactionsList = results?.expandedReactions || model?.reactions || [];
-      const uniqueIndices = new Set<number>(firingLog.map((e) => e.reactionIndex));
-      const channelNames = Array.from({ length: Math.max(reactionsList.length, ...uniqueIndices, 0) + 1 }, (_, i) => {
+      const channelCount = firingLog.reduce(
+        (count, event) => Math.max(count, event.reactionIndex + 1),
+        reactionsList.length,
+      );
+      const channelNames = Array.from({ length: channelCount }, (_, i) => {
         const rxn = reactionsList[i] as { name?: string } | undefined;
         return rxn?.name || `R${i + 1}`;
       });
@@ -181,11 +187,16 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       reactionTimes.get(event.reactionIndex)!.push(event.time);
     }
 
-    return { reactionNames, reactionTimes };
-  }, [firingLog, model, results]);
+    const allReactions = Array.from(reactionNames.entries()).sort(([a], [b]) => {
+      const countDiff = (reactionTimes.get(b)?.length ?? 0) - (reactionTimes.get(a)?.length ?? 0);
+      return countDiff || a - b;
+    });
+    const visibleReactions = showAllChannels ? allReactions : allReactions.slice(0, MAX_DEFAULT_ROWS);
+    return { allReactions, visibleReactions, reactionTimes };
+  }, [firingLog, model, results, showAllChannels]);
 
   const exportDescriptor = useMemo(() => {
-    if (!firingLog || firingLog.length === 0) return null;
+    if (!firingLog || !pianoRollData) return null;
 
     const firingRows = firingLog.map((event, index) => ({
       event_index: index + 1,
@@ -194,9 +205,10 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       propensity: event.propensity,
     }));
     const firingHeaders = ['event_index', 'time', 'reaction_index', 'propensity'];
-    const currentRows = zoom
-      ? firingRows.filter((row) => row.time >= zoom.min && row.time <= zoom.max)
-      : firingRows;
+    const visibleChannels = new Set(pianoRollData.visibleReactions.map(([index]) => index));
+    const currentRows = firingRows.filter(row =>
+      visibleChannels.has(row.reaction_index) && (!zoom || (row.time >= zoom.min && row.time <= zoom.max)),
+    );
 
     return createStructuredAnalysisResultsExportDescriptor({
       analysisType: 'Temporal firing-log analysis',
@@ -210,19 +222,19 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       fullTable: {
         path: 'data/firing-log.csv',
         label: 'Complete reaction firing log',
-        description: 'All recorded firing events from the completed BNG3 SSA simulation.',
+        description: 'All recorded firing events. Blank propensities were not recorded by the solver.',
         rows: firingRows,
         headers: firingHeaders,
       },
       currentTable: {
         path: 'data/current-view.csv',
         label: 'Current temporal view',
-        description: 'The currently visible firing-log window.',
+        description: 'All events for the displayed channels and time window. Blank propensities were not recorded by the solver.',
         rows: currentRows,
         headers: firingHeaders,
       },
     });
-  }, [firingLog, modelSource, temporalResult, zoom]);
+  }, [firingLog, modelSource, pianoRollData, temporalResult, zoom]);
 
   if (!model) {
     return (
@@ -330,7 +342,8 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
             Reaction Firing Piano Roll
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-300 mb-3">
-            Each row is a reaction channel. Vertical ticks mark individual firing events from BNG3 SSA.
+            Each row counts firings in the selected window. Dense rows show up to {MAX_TICKS_PER_CHANNEL.toLocaleString()} sampled ticks.
+            Zoom in to see individual events.
           </p>
           {(() => {
             const tFullMin = 0;
@@ -365,12 +378,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
             );
           })()}
           {(() => {
-            const allReactions = Array.from(pianoRollData.reactionNames.entries()).sort((a, b) => {
-              const countDiff = (pianoRollData.reactionTimes.get(b[0])?.length ?? 0) - (pianoRollData.reactionTimes.get(a[0])?.length ?? 0);
-              return countDiff !== 0 ? countDiff : a[0] - b[0];
-            });
-            const MAX_DEFAULT_ROWS = 25;
-            const visibleReactions = showAllChannels ? allReactions : allReactions.slice(0, MAX_DEFAULT_ROWS);
+            const { allReactions, visibleReactions } = pianoRollData;
             const nRows = visibleReactions.length;
             const rowStride = 32;
             const rowH = 26;
@@ -425,7 +433,12 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
                     })}
                     {visibleReactions.map(([rxnIdx, name], row) => {
                       const y = row * rowStride + 10;
-                      const times = pianoRollData.reactionTimes.get(rxnIdx) || [];
+                      const times = pianoRollData.reactionTimes.get(rxnIdx) ?? [];
+                      const inWindow = zoom ? times.filter(t => t >= tMin && t <= tMax) : times;
+                      const ticks = inWindow.length > MAX_TICKS_PER_CHANNEL
+                        ? Array.from({ length: MAX_TICKS_PER_CHANNEL }, (_, i) =>
+                            inWindow[Math.floor(i * (inWindow.length - 1) / (MAX_TICKS_PER_CHANNEL - 1))])
+                        : inWindow;
                       const color = CHART_COLORS[row % CHART_COLORS.length];
                       return (
                         <g key={`rxn-${rxnIdx}`}>
@@ -434,12 +447,9 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
                           </text>
                           <rect x={110} y={y} width={845} height={rowH} fill={row % 2 === 0 ? '#f8fafc' : '#f1f5f9'} opacity={0.75} rx={2} />
                           <text x={962} y={y + rowH / 2 + 4} textAnchor="start" fontSize="10" fill="#64748b">
-                            {times.length.toLocaleString()}
+                            {inWindow.length.toLocaleString()}
                           </text>
-                          {(times.length > 3000
-                            ? times.filter((_, i) => i % Math.ceil(times.length / 3000) === 0)
-                            : times
-                          ).filter((t) => t >= tMin && t <= tMax).map((t, i) => {
+                          {ticks.map((t, i) => {
                             const x = 110 + ((t - tMin) / Math.max(1e-12, tMax - tMin)) * 845;
                             return (
                               <line key={i} x1={x} y1={y + 2} x2={x} y2={y + rowH - 2} stroke={color} strokeWidth={1.25} opacity={0.8} />
