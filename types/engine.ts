@@ -294,7 +294,8 @@ export interface ReactionFiringEvent {
     time: number;
     reactionIndex: number;
     ruleName?: string;
-    propensity: number;
+    /** Absent when the firing log records only the time and channel indices. */
+    propensity?: number;
 }
 
 export interface CVODESolverStats {

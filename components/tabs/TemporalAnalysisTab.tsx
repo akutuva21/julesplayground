@@ -210,14 +210,14 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       fullTable: {
         path: 'data/firing-log.csv',
         label: 'Complete reaction firing log',
-        description: 'All recorded firing events from the completed BNG3 SSA simulation.',
+        description: 'All recorded firing events. Blank propensities were not recorded by the solver.',
         rows: firingRows,
         headers: firingHeaders,
       },
       currentTable: {
         path: 'data/current-view.csv',
         label: 'Current temporal view',
-        description: 'The currently visible firing-log window.',
+        description: 'The currently visible firing-log window. Blank propensities were not recorded by the solver.',
         rows: currentRows,
         headers: firingHeaders,
       },

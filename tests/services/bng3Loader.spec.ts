@@ -148,6 +148,8 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
     });
     expect(ssa.data).toHaveLength(6);
     expect(ssa.firingLog && ssa.firingLog.length).toBeGreaterThan(0);
+    // The binary records contain time and two indices, no measured propensity.
+    expect(ssa.firingLog?.every(event => !('propensity' in event))).toBe(true);
 
     const scan1d = await parameterScanWithBng3({
       bnglSource: SIMPLE_BNGL,
