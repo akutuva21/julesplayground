@@ -3,12 +3,144 @@
  *
  * After INDRA assembles a model, the BNGL text often lacks observables and
  * run actions. These helpers add sensible defaults and provide the small
- * text checks they rely on. Shared by the app and MCP INDRA services, which
- * previously carried byte-identical copies of each.
- *
- * Pure text transforms apart from a call to the engine's BNGL parser.
+ * text checks they rely on using a lightweight block parser (avoiding pulling
+ * the full BNGL regex/action parser into the INDRA bundle).
  */
-import { parseBNGLRegexDeprecated } from '../parseBNGL';
+
+const LINE_SPLIT_REGEX = /\r?\n/;
+const NUMERIC_LITERAL_REGEX = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+interface ParsedMoleculeType {
+  name: string;
+  components: string[];
+}
+
+interface ParsedSeedSpecies {
+  name: string;
+  initialExpression?: string;
+}
+
+function getBlockContent(blockName: string, sourceCode: string): string {
+  const escapedBlock = blockName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const beginPattern = new RegExp(`^\\s*begin\\s+${escapedBlock}\\b`, 'i');
+  const endPattern = new RegExp(`^\\s*end\\s+${escapedBlock}\\b`, 'i');
+
+  const lines = sourceCode.split(LINE_SPLIT_REGEX);
+  const collected: string[] = [];
+  let inBlock = false;
+
+  for (const rawLine of lines) {
+    const lineWithoutComments = rawLine.replace(/#.*$/, '').trim();
+    if (!inBlock) {
+      if (beginPattern.test(lineWithoutComments)) {
+        inBlock = true;
+      }
+      continue;
+    }
+
+    if (endPattern.test(lineWithoutComments)) {
+      break;
+    }
+
+    collected.push(lineWithoutComments);
+  }
+
+  return collected.join('\n').trim();
+}
+
+function parseMoleculeTypesBlock(code: string): ParsedMoleculeType[] {
+  const content = getBlockContent('molecule types', code) || getBlockContent('molecules', code);
+  if (!content) return [];
+
+  const moleculeTypes: ParsedMoleculeType[] = [];
+  for (const rawLine of content.split(LINE_SPLIT_REGEX)) {
+    const cleaned = rawLine.replace(/#.*$/, '').trim();
+    if (!cleaned) continue;
+    const match = cleaned.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(([^)]*)\))?\s*$/);
+    if (match) {
+      const name = match[1];
+      const componentsStr = match[2] || '';
+      const components = componentsStr
+        ? componentsStr.split(',').map((c) => c.trim()).filter(Boolean)
+        : [];
+      moleculeTypes.push({ name, components });
+    } else {
+      moleculeTypes.push({ name: cleaned, components: [] });
+    }
+  }
+  return moleculeTypes;
+}
+
+function completeSpeciesName(partial: string, moleculeTypes: readonly ParsedMoleculeType[]): string {
+  if (partial.includes('.')) {
+    return partial
+      .split('.')
+      .map((m) => completeSpeciesName(m.trim(), moleculeTypes))
+      .join('.');
+  }
+  let fixedPrefix = '';
+  let work = partial;
+  const compFixedMatch = work.match(/^(@[A-Za-z0-9_]+::?)(\$)(.+)$/);
+  if (compFixedMatch) {
+    fixedPrefix = `${compFixedMatch[1]}${compFixedMatch[2]}`;
+    work = compFixedMatch[3];
+  } else if (work.startsWith('$')) {
+    fixedPrefix = '$';
+    work = work.slice(1);
+  }
+  const mm = work.match(/^([A-Za-z0-9_]+)(\(([^)]*)\))?(?:@([A-Za-z0-9_]+))?$/);
+  if (!mm) return partial;
+  const name = mm[1];
+  const specified = (mm[3] || '').trim();
+  const compartment = mm[4];
+  if (specified) {
+    return `${fixedPrefix}${name}(${specified})${compartment ? `@${compartment}` : ''}`;
+  }
+  const mt = moleculeTypes.find((m) => m.name === name);
+  if (!mt) return partial;
+  const comps = mt.components.map((c) => {
+    const [base, ...states] = c.split('~');
+    return states.length ? `${base}~${states[0]}` : base;
+  });
+  return `${fixedPrefix}${name}(${comps.join(',')})${compartment ? `@${compartment}` : ''}`;
+}
+
+function parseSeedSpeciesBlock(
+  code: string,
+  moleculeTypes: readonly ParsedMoleculeType[],
+): ParsedSeedSpecies[] {
+  const content = getBlockContent('seed species', code) || getBlockContent('species', code);
+  if (!content) return [];
+
+  const seenSpecies = new Map<string, string | undefined>();
+  for (const raw of content.split(LINE_SPLIT_REGEX)) {
+    const cleaned = raw.replace(/#.*$/, '').trim();
+    if (!cleaned) continue;
+    const remaining = cleaned.replace(/^\d+\s+/, '').replace(/^\S+:\s+/, '');
+    const firstSpace = remaining.search(/\s/);
+    if (firstSpace === -1) continue;
+
+    const speciesStr = remaining.slice(0, firstSpace);
+    const concentrationStr = remaining.slice(firstSpace).trim();
+    if (!speciesStr || !concentrationStr) continue;
+
+    const initialExpression = NUMERIC_LITERAL_REGEX.test(concentrationStr)
+      ? undefined
+      : concentrationStr;
+    if (!seenSpecies.has(speciesStr) || initialExpression !== undefined) {
+      seenSpecies.set(speciesStr, initialExpression);
+    }
+  }
+
+  const species: ParsedSeedSpecies[] = [];
+  for (const [rawSpecies, initialExpression] of seenSpecies.entries()) {
+    species.push({
+      name: completeSpeciesName(rawSpecies, moleculeTypes),
+      ...(initialExpression ? { initialExpression } : {}),
+    });
+  }
+  return species;
+}
 
 export function sanitizeObservableName(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9_]+/g, '_');
@@ -43,21 +175,19 @@ export function ensureDefaultObservables(code: string): string {
   if (!code.trim() || hasObservablesBlock(code)) return code.trimEnd();
 
   try {
-    const model = parseBNGLRegexDeprecated(code);
-    if (!model) {
-      return code.trimEnd();
-    }
+    const moleculeTypes = parseMoleculeTypesBlock(code);
+    const speciesList = parseSeedSpeciesBlock(code, moleculeTypes);
 
     const observableLines: string[] = [];
     const usedNames = new Set<string>();
 
-    for (const moleculeType of model.moleculeTypes) {
+    for (const moleculeType of moleculeTypes) {
       const observableName = sanitizeObservableName(`${moleculeType.name}_total`);
       usedNames.add(observableName);
       observableLines.push(`  Molecules ${observableName} ${moleculeType.name}()`);
     }
 
-    model.species.forEach((species, index) => {
+    speciesList.forEach((species, index) => {
       const baseName = sanitizeObservableName(species.initialExpression || `${species.name}_species_${index + 1}`);
       let observableName = baseName;
       let suffix = 2;
