@@ -575,3 +575,46 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.6s`)
 - `npm run build:quick && npm run build:verify`: PASS (`119` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-29` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-31
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-31` stacked on `perf-ux/daily-opt-2026-12-30` (`2ebdfe9e`, PR `#1247`)
+- **Deduplication**: Avoided all files modified by open non-stack PRs `#1251`–`#1248`, `#1246`–`#1244`, `#1242`, `#1238`–`#1236`, `#1234`–`#1232`, `#1230`–`#1224`, `#1222`, `#1218`, `#1217`, and `#1215` (including `App.tsx`, `components/{BioModelsSearch,ComparisonPanel,EditorPanel,ExampleGalleryModal,ExpressionInputPanel,InfluenceGraphViewer,ParameterPanel,ResultsChart,SemanticSearchInput,ShareModal,SimulationControls,VisualizationPanel}.tsx`, all modified `components/tabs/*`, `components/workspace/FileNavigator.tsx`, `services/{BnglWorkerPool,bng3Loader,bnglService,bnglWorker,parseBNGL}.ts`, `services/visualization/{applyCytoscapeRuleOverlay,buildRuleOverlays,compactRuleBuilder,computeInfluence,influenceGraph,ruleOverlay,speciesGraphUtils}.ts`, `services/workspace/{autoSaveController,workspaceManager}.ts`, `package.json`, and `package-lock.json`).
+
+### INDRA Bundle & Cold-Load Hydration Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-30`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| `indra-*.js` chunk (raw / gzip, Vite build) | 45.18 kB / 15.54 kB | 10.35 kB / 4.07 kB | **-34.83 kB (-77.1% raw) / -11.47 kB (-73.8% gzip)** |
+| Live Chromium INDRA-specific JS transferred (`Designer Mode → INDRA NLP → Process with INDRA`, 5-round median) | 97,439 B (4 chunks: `DesignerIndraPanel`, `indra`, `SpeciesGraph`, `safeExpressionEvaluator`) | 25,830 B (2 chunks: `DesignerIndraPanel`, `indra`) | **-71,609 B (-73.5%, -2 HTTP chunks)** |
+| Total production JS bundle (Vite build, raw / gzip) | 2,608.68 kB / 816.34 kB (117 chunks) | 2,574.08 kB / 804.69 kB (116 chunks) | **-34.60 kB raw / -11.65 kB gzip (-1 chunk)** |
+| Live Chromium cold-load JS transferred (5-round interleaved median) | 1,031,221 B (`workspaceManager` eager) | 999,467 B (`workspaceManager` deferred) | **-31,754 B (-3.1% total; -100% of `workspaceManager` 32.23 kB / 8.38 kB gzip)** |
+| Cold-load `DOMContentLoaded` / `load` (5-round interleaved median) | 45.31 ms / 45.34 ms | 43.38 ms / 43.95 ms | **-1.93 ms / -1.39 ms (faster)** |
+
+#### Changes
+1. **Replace `parseBNGLRegexDeprecated` import in `indraModelPrep` with a lightweight block extractor (`services/bngl/indraModelPrep.ts`, `tests/indra/indraModelPrep.spec.ts`)**:
+   - `indraModelPrep.ts` was the sole browser-side caller importing `services/parseBNGL.ts`, pulling `parseBNGL.ts`, `BNGLParser.ts`, `actionParser.ts`, `RxnRuleOps.ts`, `RxnRule.ts`, plus transitive `SpeciesGraph` (`17.09 kB`) and `safeExpressionEvaluator` (`19.61 kB`) chunks into the INDRA flow.
+   - Implemented an exact, self-contained `molecule types` / `seed species` block extractor matching molecule-type completion, compartment/constant prefixes, numeric vs expression initial concentrations, and observable name deduplication — shrinking `indra-*.js` by `-77.1%` raw (`-73.8%` gzip) and cutting live INDRA JS transfer by `-71.6 kB` (`-73.5%`).
+2. **Defer `workspaceManager` cold-load hydration when no persisted workspace exists (`src/hooks/useWorkspace.ts`, `tests/hooks/useWorkspace.spec.tsx`)**:
+   - Checked `localStorage.getItem('bng-workspace-settings')` and `indexedDB.databases()` for `bng-playground-workspace-db` (failing open if `indexedDB.databases()` is unsupported) before importing `workspaceManager.js` (`32.23 kB` raw / `8.38 kB` gzip) on idle startup.
+   - Added a ready-listener hook so first-time workspace actions (`openLocalFolder`, `createBrowserProject`, `openScratchTab`, etc.) load, initialize, and attach live snapshots/notices transparently.
+
+### Playwright UX, Dark-Mode & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` interactive views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| Hardcoded bright `#eee` SVG cell borders in dark-mode `FIMHeatmap` (correlation & Fisher Information heatmaps) | `stroke="#eee"` on `#0f172a` (`16/16` cells) | **`stroke="#334155"` in dark / `#eee` in light (live-synced)** | Connected `components/FIMHeatmap.tsx` to shared `useTheme()` so heatmap borders match `HeatmapChart` and update immediately on light ↔ dark toggle. |
+| Unreadable dark-mode yED GraphML export in `ContactMapViewer` (`#000000` black labels on `#1e293b` dark-slate component fills, `1.4:1` contrast) | `['#D2D2D2', '#1e293b']` + `#000000` text | **`['#D2D2D2', '#FFFFFF']` + `#000000` text** | Always export the legible light-canvas yED palette (`#FFFFFF` component, `#eef2ff` compartment) matching `#000000` labels in `components/ContactMapViewer.tsx`. |
+| Missing `type="button"` default on shared `Button` primitive (16–29 visible buttons per view, plus literal `" undefined"` class suffix) and `CheatsheetModal` close button | `16` initial / `2` CheatsheetModal | **`9` initial / `0` CheatsheetModal (`-100%` of `<Button>` & CheatsheetModal)** | Defaulted `type = 'button'` (preserving explicit `type="submit"`/`"reset"`) and guarded optional `className` in `components/ui/Button.tsx`; added `type="button"` on `CheatsheetModal.tsx` close icon. |
+| Low-contrast `MoleculeGlyph` bond-requirement markers (`text-slate-400` on white, `2.54:1`) & light-mode context site badges (`text-slate-500` on `bg-slate-100`, `4.20:1`) | Fails WCAG AA (`< 4.5:1`) | **`text-slate-600 dark:text-slate-300` (`7.0:1`) & `text-slate-700` (`>10:1`)** | Upgraded light/dark contrast and removed duplicate dark background classes in `components/MoleculeGlyph.tsx`. |
+| Post-fix live Playwright + axe verification matrix (`light` & `dark` × `1440x900` & `1280x720`) | 4 reproduced UX/dark-mode/a11y defects | **4/4 PASS (0 axe violations / 0 console errors / 0 overflow)** | Verified live across initial load, FIM post-run heatmaps, Contact Map yED GraphML downloads, Designer CheatsheetModal, and Rule Cartoons. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 10 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 119`, `types: 144 -> 139`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`136/136` files, `1195/1195` tests, including `tests/indra/indraModelPrep.spec.ts`, `tests/hooks/useWorkspace.spec.tsx`, and `tests/ui/PerfUx20261231.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.8s`)
+- `npm run build:quick && npm run build:verify`: PASS (`118` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-30` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
