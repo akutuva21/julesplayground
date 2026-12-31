@@ -423,3 +423,35 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
 
 
 
+
+---
+
+## 2026-12-31
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-31` (base: `fix/daily-redteam-2026-12-30`, previous stacked PR: `#1248`; deduplicated against all open PRs `#1215`–`#1250`)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-29 and 2026-12-30):
+  1. **Lane 5 — Visualization & Graph Components** (`components/VisualizationPanel.tsx`, `components/InfluenceGraphViewer.tsx`, `services/visualization/computeInfluence.ts`, `services/visualization/buildRuleOverlays.ts`, `services/visualization/contactMapBuilder.ts`, `services/visualization/speciesGraphUtils.ts`)
+  2. **Lane 2 — Parser, Serialization & Export Round-Trip** (`services/bngl/BNGLWriter.ts`, `services/exportSBML.ts`, `services/exportNet.ts`, `services/exportODE.ts`, `services/exportSedML.ts`, `services/exportOMEX.ts`, `services/resultsExport.ts`, `services/historical/gdatWriter.ts`)
+- **Verified Fixes (3)**:
+  1. **BNG3 rule-influence nodes mapped to the wrong authored rules** (`services/visualization/influenceGraph.ts`, `components/VisualizationPanel.tsx`; regression test: `tests/visualization/bng3InfluenceMapping.spec.ts`):
+     - Real BNG3 `rinf` JSON numbers rule nodes in first-firing order, omits rules that never fire, and splits reversible rules (observed labels `R3, R1, _reverse__R3, R4` for a 4-rule model). The Influence view mapped node *i* to `reactionRules[i]`, so node `R3` displayed the `Phos` rule expression, `_reverse__R3` displayed the forward binding expression, and edges with missing ids were silently re-pointed at node 0.
+     - Extracted `mapBng3RuleInfluenceGraph`, which resolves labels (positional `R<n>`, `_reverse__`/`__reverse__` prefixes, comma-joined origins, authored names), renders reverse nodes as `<name> (rev)` with reversed expressions, and drops edges that reference unknown node ids. Verified against real `bng3_export_text` output in the test.
+  2. **Influence-graph selection highlighted both directions of a reversible rule** (`components/InfluenceGraphViewer.tsx`; regression test: `tests/ui/InfluenceGraphViewerSelection.spec.tsx`):
+     - Tap selection and highlighting were keyed by `ruleIndex`, which the forward and reverse nodes share; tapping one direction selected both nodes and un-dimmed all of their edges. Selection is now keyed by graph node position (headless Cytoscape test fails pre-fix with `['rule-0','rule-1']`).
+  3. **Local structural influence graph produced no edges for component-less molecules and bind/unbind pairs** (`services/visualization/ruleOverlay.ts`, `services/visualization/buildRuleOverlays.ts`, `services/visualization/computeInfluence.ts`; regression test: `tests/visualization/computeInfluenceTargetNeeds.spec.ts`):
+     - Molecule tests matched only `Mol.comp` keys, so `0 -> A()`, `A() + B() -> C()`, `C() -> 0` yielded an empty graph; and a target rule's own reaction center (bonds it breaks, molecules it degrades) was excluded from what it needs, so `Bind` never activated a separate `Unbind` rule and a reversible rule's forward direction only "possibly" activated its reverse.
+     - Added `testedMolecules` to reactant/product contexts and included the target's consumed bonds (`bondsRemoved`, or `bondsAdded` for reverse targets) in its needed bonds.
+- **Probed Clean**:
+  - `buildContactMap` with suffix/prefix compartments, cross-compartment bonds, self-bonds (`A(a!1).A(a!1)`), intramolecular bonds, `!+` wildcards, `%` labels, repeated components, and molecule-type-only models.
+  - `detectStateChanges` with reordered products and reordered components.
+  - SBML/NET/ODE/SED-ML/OMEX exporters (thin BNG3 interchange wrappers that forward current parameter overrides).
+- **Candidates noted, not fixed (no isolated empirical repro this run)**:
+  - `App.tsx` SED-ML/OMEX export handlers forward only `method`/`t_end`/`n_steps`, dropping user/model ODE `atol`/`rtol` (BNG3 OMEX `simulation_options` also ignores tolerances).
+  - `gdatFromResults` writes `NaN` for `±Infinity` while `toCsvTable` preserves `Infinity`.
+  - `extractAtoms` treats `A(b!+)` as a free-site atom `A.b`.
+- **Verification**:
+  - `npm run type-check`: PASS
+  - `npx eslint` on all modified/added files: PASS (0 errors)
+  - `node scripts/check-suppression-budget.mjs`: PASS (no new suppressions)
+  - `npm run test:fast`: PASS (154/154 files, 1,228/1,228 tests)
+  - `npm run build:quick`: PASS

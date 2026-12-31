@@ -124,12 +124,19 @@ function determineInfluence(
     const context = targetIsForward
         ? targetOverlay.context
         : targetOverlay.productContext;
+    // Everything bonded on the target's reactant side is needed by the target,
+    // including the bonds the target itself breaks (its own center): a rule
+    // that creates A.b—B.a enables an unbinding rule that consumes it.
+    const neededBonds: Array<[string, string]> = [
+        ...context.requiredBonds,
+        ...(targetIsForward ? targetOverlay.center.bondsRemoved : targetOverlay.center.bondsAdded),
+    ];
 
     // --- ACTIVATION: source creates what target needs ---
 
     // Bond activation: source adds a bond that target requires
     for (const [a, b] of sourceCenter.bondsAdded) {
-        if (bondPairExistsIn(a, b, context.requiredBonds)) {
+        if (bondPairExistsIn(a, b, neededBonds)) {
             upgradeActivation(edge, true, `creates bond ${a}—${b}`);
         } else if (componentTested(a, context.testedComponents) ||
             componentTested(b, context.testedComponents)) {
@@ -139,7 +146,7 @@ function determineInfluence(
 
     // Molecule activation: source creates a molecule that target tests
     for (const mol of sourceCenter.moleculesAdded) {
-        if (moleculeTestedIn(mol, context.testedComponents)) {
+        if (context.testedMolecules.has(mol)) {
             upgradeActivation(edge, true, `creates molecule ${mol}`);
         }
     }
@@ -189,7 +196,7 @@ function determineInfluence(
 
     // Bond inhibition: source removes a bond that target requires
     for (const [a, b] of sourceCenter.bondsRemoved) {
-        if (bondPairExistsIn(a, b, context.requiredBonds)) {
+        if (bondPairExistsIn(a, b, neededBonds)) {
             upgradeInhibition(edge, true, `breaks required bond ${a}—${b}`);
         } else if (componentTested(a, context.testedComponents) ||
             componentTested(b, context.testedComponents)) {
@@ -199,7 +206,7 @@ function determineInfluence(
 
     // Molecule inhibition: source degrades a molecule that target tests
     for (const mol of sourceCenter.moleculesRemoved) {
-        if (moleculeTestedIn(mol, context.testedComponents)) {
+        if (context.testedMolecules.has(mol)) {
             upgradeInhibition(edge, true, `degrades molecule ${mol}`);
         }
     }
@@ -241,13 +248,6 @@ function bondPairExistsIn(
 
 function componentTested(key: string, tested: Set<string>): boolean {
     return tested.has(key);
-}
-
-function moleculeTestedIn(mol: string, tested: Set<string>): boolean {
-    for (const key of tested) {
-        if (key.startsWith(`${mol}.`)) return true;
-    }
-    return false;
 }
 
 /**
