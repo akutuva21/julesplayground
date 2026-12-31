@@ -53,6 +53,11 @@ export interface RuleOverlay {
     requiredBonds: Array<[string, string]>;
     /** "Mol.Comp~State" entries tested in reactant patterns */
     testedStates: Set<string>;
+    /**
+     * Molecule names present in reactant patterns (including component-less
+     * molecules and molecules the rule itself degrades).
+     */
+    testedMolecules: Set<string>;
   };
 
   /**
@@ -64,5 +69,6 @@ export interface RuleOverlay {
     testedComponents: Set<string>;
     requiredBonds: Array<[string, string]>;
     testedStates: Set<string>;
+    testedMolecules: Set<string>;
   };
 }

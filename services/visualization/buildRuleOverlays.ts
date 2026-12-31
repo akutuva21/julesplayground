@@ -61,11 +61,13 @@ function buildSingleOverlay(
       testedComponents: new Set(),
       requiredBonds: [],
       testedStates: new Set(),
+      testedMolecules: new Set(),
     },
     productContext: {
       testedComponents: new Set(),
       requiredBonds: [],
       testedStates: new Set(),
+      testedMolecules: new Set(),
     },
   };
 
@@ -83,6 +85,7 @@ function buildSingleOverlay(
     for (const mol of graph.molecules) {
       if (mol.name === '0') continue;
       const molName = sanitize(mol.name);
+      overlay.context.testedMolecules.add(molName);
       for (const comp of mol.components) {
         const key = `${molName}.${comp.name}`;
         overlay.context.testedComponents.add(key);
@@ -99,6 +102,7 @@ function buildSingleOverlay(
     for (const mol of graph.molecules) {
       if (mol.name === '0') continue;
       const molName = sanitize(mol.name);
+      overlay.productContext.testedMolecules.add(molName);
       for (const comp of mol.components) {
         const key = `${molName}.${comp.name}`;
         overlay.productContext.testedComponents.add(key);
