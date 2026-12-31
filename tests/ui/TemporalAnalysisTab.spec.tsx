@@ -4,6 +4,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import { TemporalAnalysisTab } from '../../components/tabs/TemporalAnalysisTab';
 import type { BNGLModel, SimulationResults } from '../../types';
+import type { ResultsExportDescriptor } from '../../services/resultsExport';
+
+let descriptor: ResultsExportDescriptor;
+vi.mock('../../components/ResultsExportDialog', () => ({
+  ResultsExportControl: (props: { descriptor: ResultsExportDescriptor }) => {
+    descriptor = props.descriptor;
+    return null;
+  },
+}));
 
 const analyze = vi.fn();
 vi.mock('../../services/bnglService', () => ({
@@ -56,4 +65,24 @@ it('counts and draws every firing in a sparse window of a dense channel', () => 
   expect(svg.querySelector('rect + text')?.textContent).toBe('5');
   fireEvent.click(screen.getByRole('button', { name: /Reset zoom/ }));
   expect(svg.querySelector('rect + text')?.textContent).toBe((4000).toLocaleString());
+});
+
+it('exports only visible channels in the current window and keeps the full result intact', async () => {
+  // Channel 25 outranks the tied channels, so channel 24 is the hidden one.
+  renderLog([...Array.from({ length: 26 }, (_, i) => i), 25]);
+  const rows = async (scope: 'currentView' | 'fullResult') => {
+    const artifact = descriptor[scope]?.artifacts.find(item => item.defaultFormat === 'csv');
+    if (!artifact) throw new Error('Missing firing log');
+    const [file] = await artifact.build('csv');
+    return String(file.content).trim().split('\n').slice(1).map(row => row.split(','));
+  };
+  const current = await rows('currentView');
+  expect(current.map(row => Number(row[2]))).toEqual([...Array.from({ length: 24 }, (_, i) => i), 25, 25]);
+  expect(current.at(-1)?.map(Number)).toEqual([27, 27, 25, 2]);
+  fireEvent.click(screen.getByRole('button', { name: 'Show all 26' }));
+  expect(await rows('currentView')).toHaveLength(27);
+  fireEvent.change(screen.getByLabelText(/window start time/), { target: { value: '24.3' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Show top 25' }));
+  expect((await rows('currentView')).map(row => row[0])).toEqual(['26', '27']);
+  expect(await rows('fullResult')).toHaveLength(27);
 });

@@ -11,6 +11,7 @@ import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 const MAX_TICKS_PER_CHANNEL = 3000;
+const MAX_DEFAULT_ROWS = 25;
 
 interface TemporalAnalysisTabProps {
   model: BNGLModel | null;
@@ -186,11 +187,16 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       reactionTimes.get(event.reactionIndex)!.push(event.time);
     }
 
-    return { reactionNames, reactionTimes };
-  }, [firingLog, model, results]);
+    const allReactions = Array.from(reactionNames.entries()).sort(([a], [b]) => {
+      const countDiff = (reactionTimes.get(b)?.length ?? 0) - (reactionTimes.get(a)?.length ?? 0);
+      return countDiff || a - b;
+    });
+    const visibleReactions = showAllChannels ? allReactions : allReactions.slice(0, MAX_DEFAULT_ROWS);
+    return { allReactions, visibleReactions, reactionTimes };
+  }, [firingLog, model, results, showAllChannels]);
 
   const exportDescriptor = useMemo(() => {
-    if (!firingLog || firingLog.length === 0) return null;
+    if (!firingLog || !pianoRollData) return null;
 
     const firingRows = firingLog.map((event, index) => ({
       event_index: index + 1,
@@ -199,9 +205,10 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       propensity: event.propensity,
     }));
     const firingHeaders = ['event_index', 'time', 'reaction_index', 'propensity'];
-    const currentRows = zoom
-      ? firingRows.filter((row) => row.time >= zoom.min && row.time <= zoom.max)
-      : firingRows;
+    const visibleChannels = new Set(pianoRollData.visibleReactions.map(([index]) => index));
+    const currentRows = firingRows.filter(row =>
+      visibleChannels.has(row.reaction_index) && (!zoom || (row.time >= zoom.min && row.time <= zoom.max)),
+    );
 
     return createStructuredAnalysisResultsExportDescriptor({
       analysisType: 'Temporal firing-log analysis',
@@ -222,12 +229,12 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       currentTable: {
         path: 'data/current-view.csv',
         label: 'Current temporal view',
-        description: 'The currently visible firing-log window. Blank propensities were not recorded by the solver.',
+        description: 'All events for the displayed channels and time window. Blank propensities were not recorded by the solver.',
         rows: currentRows,
         headers: firingHeaders,
       },
     });
-  }, [firingLog, modelSource, temporalResult, zoom]);
+  }, [firingLog, modelSource, pianoRollData, temporalResult, zoom]);
 
   if (!model) {
     return (
@@ -371,12 +378,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
             );
           })()}
           {(() => {
-            const allReactions = Array.from(pianoRollData.reactionNames.entries()).sort((a, b) => {
-              const countDiff = (pianoRollData.reactionTimes.get(b[0])?.length ?? 0) - (pianoRollData.reactionTimes.get(a[0])?.length ?? 0);
-              return countDiff !== 0 ? countDiff : a[0] - b[0];
-            });
-            const MAX_DEFAULT_ROWS = 25;
-            const visibleReactions = showAllChannels ? allReactions : allReactions.slice(0, MAX_DEFAULT_ROWS);
+            const { allReactions, visibleReactions } = pianoRollData;
             const nRows = visibleReactions.length;
             const rowStride = 32;
             const rowH = 26;
