@@ -105,13 +105,13 @@ function parsePattern(pattern: string): ParsedMolecule[] {
   const molecules: ParsedMolecule[] = [];
 
   for (const subPattern of splitTopLevelPatterns(pattern.trim())) {
-    let workingPattern = subPattern;
+    let workingPattern = subPattern.replace(/^\$/, '');
     let globalCompartment: string | undefined;
 
-    const prefixMatch = workingPattern.match(/^@([A-Za-z_][A-Za-z0-9_]*):/);
+    const prefixMatch = workingPattern.match(/^@([A-Za-z_][A-Za-z0-9_]*):{1,2}/);
     if (prefixMatch) {
       globalCompartment = prefixMatch[1];
-      workingPattern = workingPattern.slice(prefixMatch[0].length);
+      workingPattern = workingPattern.slice(prefixMatch[0].length).replace(/^\$/, '');
     }
 
     const molStrings = splitByDot(workingPattern);
@@ -153,9 +153,11 @@ function splitByDot(str: string): string[] {
 function parseSingleMolecule(molStr: string): ParsedMolecule | null {
   if (!molStr) return null;
 
+  molStr = molStr.replace(/^\$/, '');
   let compartment: string | undefined;
   const atIndex = molStr.lastIndexOf('@');
-  if (atIndex > 0 && !molStr.includes('(', atIndex)) {
+  const lastCloseParen = molStr.lastIndexOf(')');
+  if (atIndex > 0 && atIndex > lastCloseParen && !molStr.includes('(', atIndex)) {
     compartment = molStr.slice(atIndex + 1);
     molStr = molStr.slice(0, atIndex);
   }
@@ -631,20 +633,63 @@ function checkUnusedParameters(model: BNGLModel, sourceCode?: string): LintDiagn
     }
   }
 
-  // Also mark parameters used in seed species. Prefer parsed species initialExpression when available,
-  // otherwise fall back to scanning the raw source BNGL if provided.
+  // Also mark parameters used in seed species, derived parameter expressions,
+  // and compartment size expressions.
   if (model.species && model.species.length > 0) {
     for (const sp of model.species) {
       if (sp.initialExpression) {
         extractParams(sp.initialExpression);
       }
     }
-  } else if (sourceCode) {
+  }
+  if (sourceCode) {
     try {
       const seedParams = getSeedParameters(sourceCode);
       for (const p of seedParams) usedParams.add(p);
-    } catch (e) {
+    } catch {
       // ignore
+    }
+
+    let inParams = false;
+    let inComps = false;
+    for (const rawLine of sourceCode.split(/\r?\n/)) {
+      const line = rawLine.replace(/#.*$/, '').trim();
+      if (!line) continue;
+      const lower = line.toLowerCase().replace(/\s+/g, ' ');
+      if (lower === 'begin parameters') {
+        inParams = true;
+        continue;
+      }
+      if (lower === 'end parameters') {
+        inParams = false;
+        continue;
+      }
+      if (lower === 'begin compartments') {
+        inComps = true;
+        continue;
+      }
+      if (lower === 'end compartments') {
+        inComps = false;
+        continue;
+      }
+
+      if (inParams) {
+        const paramLine = line.replace(/^(?:\d+\s+|[A-Za-z_][A-Za-z0-9_]*:\s*)/, '');
+        const eqIdx = paramLine.indexOf('=');
+        if (eqIdx > 0) {
+          extractParams(paramLine.slice(eqIdx + 1));
+        } else {
+          const wsIdx = paramLine.search(/\s/);
+          if (wsIdx > 0) {
+            extractParams(paramLine.slice(wsIdx + 1));
+          }
+        }
+      } else if (inComps) {
+        const parts = line.split(/\s+/);
+        if (parts.length >= 3) {
+          extractParams(parts[2]);
+        }
+      }
     }
   }
 
@@ -691,13 +736,10 @@ function checkSymmetricSites(model: BNGLModel): LintDiagnostic[] {
 
 function checkCompartments(model: BNGLModel): LintDiagnostic[] {
   const diagnostics: LintDiagnostic[] = [];
-  if (!model.compartments || model.compartments.length === 0) {
-    return diagnostics;
-  }
+  const compartments = model.compartments ?? [];
+  const compartmentNames = new Set(compartments.map((c) => c.name));
 
-  const compartmentNames = new Set(model.compartments.map((c) => c.name));
-
-  for (const comp of model.compartments) {
+  for (const comp of compartments) {
     if (comp.parent && !compartmentNames.has(comp.parent)) {
       diagnostics.push({
         severity: 'error',
@@ -762,27 +804,35 @@ function checkCompartments(model: BNGLModel): LintDiagnostic[] {
 
 function checkRateExpressions(model: BNGLModel): LintDiagnostic[] {
   const diagnostics: LintDiagnostic[] = [];
+  const isExplicitZeroRate = (rate: string): boolean =>
+    /^0+(?:\.0+)?(?:[eE][+-]?\d+)?$/.test(rate.trim());
+  const hasDivisionByZero = (rate: string): boolean =>
+    /\/\s*(?:\(\s*0+(?:\.0+)?(?:[eE][+-]?\d+)?\s*\)|0+(?:\.0+)?(?:[eE][+-]?\d+)?(?![.\d]))/.test(rate);
 
   for (let idx = 0; idx < model.reactionRules.length; idx++) {
     const rule = model.reactionRules[idx];
     const location: LintLocation = { type: 'rule', name: rule.name, index: idx };
-
-    if (rule.rate === '0' || rule.rate === '0.0') {
-      diagnostics.push({
-        severity: 'info',
-        code: 'ZERO_RATE',
-        message: `Rule '${rule.name || `#${idx + 1}`}' has zero rate constant`,
-        suggestion: `Rules with zero rates will never fire. Remove or adjust if unintended.`,
-        location,
-      });
+    const rateExprs: Array<{ label: string; expr: string }> = [{ label: '', expr: rule.rate }];
+    if (rule.reverseRate) {
+      rateExprs.push({ label: 'reverse ', expr: rule.reverseRate });
     }
 
-    if (rule.rate.includes('/')) {
-      if (rule.rate.match(/\/\s*0\b/) || rule.rate.match(/\/\s*0\.0\b/)) {
+    for (const { label, expr } of rateExprs) {
+      if (isExplicitZeroRate(expr)) {
+        diagnostics.push({
+          severity: 'info',
+          code: 'ZERO_RATE',
+          message: `Rule '${rule.name || `#${idx + 1}`}' has zero ${label}rate constant`,
+          suggestion: `Rules with zero rates will never fire. Remove or adjust if unintended.`,
+          location,
+        });
+      }
+
+      if (expr.includes('/') && hasDivisionByZero(expr)) {
         diagnostics.push({
           severity: 'error',
           code: 'DIVISION_BY_ZERO',
-          message: `Rule '${rule.name || `#${idx + 1}`}' rate expression contains division by zero`,
+          message: `Rule '${rule.name || `#${idx + 1}`}' ${label}rate expression contains division by zero`,
           location,
         });
       }
