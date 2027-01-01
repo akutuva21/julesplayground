@@ -37,29 +37,38 @@ const DEACETYLATION_VERBS = VERBS_BY_ACTION.deacetylates;
 // SMART PATTERNS with flexible verb recognition
 // ============================================================================
 
+const NUM_TOKEN = "(?:[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)";
+const RATE_TOKEN = `(?:[A-Za-z_][A-Za-z0-9_]*|${NUM_TOKEN})`;
+
 const PATTERNS = {
   // Definition patterns - flexible
   DEFINITION:
     /^(?:Define|Create|Declare|Add)\s+(?:molecule|protein|species|receptor|kinase|enzyme)?\s*(\w+)(?:\s+(?:with|having)\s+(?:sites?|domains?)\s+(.+))?/i,
 
   // Compartment definition
-  COMPARTMENT:
-    /^(?:Define|Create)\s+compartment\s+(\w+)(?:\s+(?:with\s+)?(?:volume|size)\s+([0-9.e-]+))?(?:\s+(?:dimension|dim)\s+(\d))?/i,
+  COMPARTMENT: new RegExp(
+    `^(?:Define|Create)\\s+compartment\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:volume|size)\\s+(${NUM_TOKEN}))?(?:\\s+(?:dimension|dim)\\s+(\\d))?`,
+    "i",
+  ),
 
   // Observables
   OBSERVABLE:
     /^(?:Observe|Track|Monitor|Measure|Watch)\s+(.+?)(?:\s+(?:as|named)\s+(\w+))?$/i,
 
   // Initialization - very flexible
-  INITIALIZATION:
-    /^(?:Start|Begin|Initialize|Set)\s+(?:with\s+)?(\d+|[0-9.e]+)\s+(?:of\s+|copies\s+of\s+|molecules?\s+of\s+)?(.+)/i,
+  INITIALIZATION: new RegExp(
+    `^(?:Start|Begin|Initialize|Set)\\s+(?:with\\s+)?(${NUM_TOKEN})\\s+(?:of\\s+|copies\\s+of\\s+|molecules?\\s+of\\s+)?(.+)`,
+    "i",
+  ),
 
   // Simulation
-  SIMULATION:
-    /^(?:Simulate|Run|Execute)\s+(?:for\s+)?([0-9.e]+)\s*(?:s|sec|seconds?)?(?:\s+(?:with|using)\s+([0-9]+)\s+(?:steps?|points?))?/i,
+  SIMULATION: new RegExp(
+    `^(?:Simulate|Run|Execute)\\s+(?:for\\s+)?(${NUM_TOKEN})\\s*(?:s|sec|seconds?)?(?:\\s+(?:with|using)\\s+([0-9]+)\\s+(?:steps?|points?))?`,
+    "i",
+  ),
 
   // Comment
-  COMMENT: /^[#\/]/,
+  COMMENT: /^[#/]/,
 };
 
 // ============================================================================
@@ -403,7 +412,7 @@ export class BioParser {
 
     // BINDING
     const bindPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(BINDING_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+)(?:[,\\s]+([0-9.e-]+))?)?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(BINDING_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN})(?:[,\\s]+(${RATE_TOKEN}))?)?$`,
       "i",
     );
     const bindResult = extractEntities(bindPattern, "binds", {
@@ -415,7 +424,7 @@ export class BioParser {
 
     // PHOSPHORYLATION
     const phosPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(PHOSPHORYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(PHOSPHORYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(?:site\\s+)?(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const phosMatch = text.match(phosPattern);
@@ -436,7 +445,7 @@ export class BioParser {
 
     // DEPHOSPHORYLATION
     const dephosPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(DEPHOSPHORYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(DEPHOSPHORYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(?:site\\s+)?(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const dephosMatch = text.match(dephosPattern);
@@ -457,7 +466,7 @@ export class BioParser {
 
     // SYNTHESIS (produces object, subject is source/context)
     const synthPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(SYNTHESIS_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(SYNTHESIS_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const synthResult = extractEntities(synthPattern, "synthesizes", {
@@ -467,7 +476,7 @@ export class BioParser {
 
     // DEGRADATION
     const degPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(DEGRADATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(DEGRADATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const degResult = extractEntities(degPattern, "degrades", {
@@ -476,8 +485,10 @@ export class BioParser {
     if (degResult) return degResult;
 
     // Alternative degradation: "X is degraded" / "X degrades"
-    const passiveDegPattern =
-      /^(\w+)\s+(?:is\s+)?(?:degraded|destroyed|eliminated)(?:\s+(?:with\s+)?(?:rate|k)\s+([0-9.e-]+))?/i;
+    const passiveDegPattern = new RegExp(
+      `^(\\w+)\\s+(?:is\\s+)?(?:degraded|destroyed|eliminated)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
+      "i",
+    );
     const passiveDegMatch = text.match(passiveDegPattern);
     if (passiveDegMatch) {
       return {
@@ -495,7 +506,7 @@ export class BioParser {
 
     // DIMERIZATION (self or with partner)
     const dimerSelfPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(DIMERIZATION_VERBS)})(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+)(?:[,\\s]+([0-9.e-]+))?)?$`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(DIMERIZATION_VERBS)})(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN})(?:[,\\s]+(${RATE_TOKEN}))?)?$`,
       "i",
     );
     const dimerSelfMatch = text.match(dimerSelfPattern);
@@ -515,8 +526,10 @@ export class BioParser {
     }
 
     // Heterodimerization
-    const dimerWithPattern =
-      /^(\w+)\s+(?:dimerizes|forms\s+dimer|heterodimerizes)\s+with\s+(\w+)(?:\s+(?:with\s+)?(?:rate|k)\s+([0-9.e-]+)(?:[,\s]+([0-9.e-]+))?)?/i;
+    const dimerWithPattern = new RegExp(
+      `^(\\w+)\\s+(?:dimerizes|forms\\s+dimer|heterodimerizes)\\s+with\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN})(?:[,\\s]+(${RATE_TOKEN}))?)?$`,
+      "i",
+    );
     const dimerWithMatch = text.match(dimerWithPattern);
     if (dimerWithMatch) {
       return {
@@ -535,7 +548,7 @@ export class BioParser {
 
     // TRANSLOCATION
     const translocPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(TRANSLOCATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(TRANSLOCATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const translocMatch = text.match(translocPattern);
@@ -556,7 +569,7 @@ export class BioParser {
 
     // ACTIVATION (abstract - converts to state change)
     const actPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(ACTIVATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(ACTIVATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const actResult = extractEntities(actPattern, "activates", {
@@ -566,7 +579,7 @@ export class BioParser {
 
     // INHIBITION
     const inhibPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(INHIBITION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(INHIBITION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const inhibResult = extractEntities(inhibPattern, "inhibits", {
@@ -576,7 +589,7 @@ export class BioParser {
 
     // CLEAVAGE
     const cleavePattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(CLEAVAGE_VERBS)})\\s+(\\w+)(?:\\s+(?:at|into)\\s+(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(CLEAVAGE_VERBS)})\\s+(\\w+)(?:\\s+(?:at|into)\\s+(?:site\\s+)?(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const cleaveMatch = text.match(cleavePattern);
@@ -597,7 +610,7 @@ export class BioParser {
 
     // UBIQUITINATION
     const ubiqPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(UBIQUITINATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(UBIQUITINATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const ubiqResult = extractEntities(ubiqPattern, "ubiquitinates", {
@@ -607,7 +620,7 @@ export class BioParser {
 
     // DEUBIQUITINATION
     const deubiqPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(DEUBIQUITINATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(DEUBIQUITINATION_VERBS)})\\s+(\\w+)(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const deubiqResult = extractEntities(deubiqPattern, "deubiquitinates", {
@@ -617,7 +630,7 @@ export class BioParser {
 
     // METHYLATION
     const methPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(METHYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(METHYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(?:site\\s+)?(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const methMatch = text.match(methPattern);
@@ -638,7 +651,7 @@ export class BioParser {
 
     // DEMETHYLATION
     const demethPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(DEMETHYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(DEMETHYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(?:site\\s+)?(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const demethMatch = text.match(demethPattern);
@@ -659,7 +672,7 @@ export class BioParser {
 
     // ACETYLATION
     const acetPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(ACETYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(ACETYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(?:site\\s+)?(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const acetMatch = text.match(acetPattern);
@@ -680,7 +693,7 @@ export class BioParser {
 
     // DEACETYLATION
     const deacetPattern = new RegExp(
-      `^(\\w+)\\s+(?:${buildVerbPattern(DEACETYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+([0-9.e-]+))?`,
+      `^(\\w+)\\s+(?:${buildVerbPattern(DEACETYLATION_VERBS)})\\s+(\\w+)(?:\\s+(?:at|on)\\s+(?:site\\s+)?(\\w+))?(?:\\s+(?:with\\s+)?(?:rate|k)\\s+(${RATE_TOKEN}))?$`,
       "i",
     );
     const deacetMatch = text.match(deacetPattern);
@@ -775,7 +788,10 @@ export class BioParser {
     match: RegExpMatchArray,
   ): InitializationSentence {
     const count = match[1];
-    const moleculeStr = match[2].trim();
+    const moleculeStr = match[2]
+      .trim()
+      .replace(/\s+(?:molecules?|copies|units)$/i, "")
+      .trim();
 
     return {
       id: uuidv4(),
