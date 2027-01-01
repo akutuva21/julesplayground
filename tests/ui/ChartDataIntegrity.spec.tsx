@@ -78,3 +78,13 @@ it('keeps undefined formula samples distinct from real zeros in both export form
   expect(String(await currentData('csv')).split('\n')[1]).toMatch(/,10,0,$/);
   expect(screen.getByText(/undefined values.*Rate/i)).toBeTruthy();
 });
+
+it('exports only positive times on log X, with original units and the complete linear view on return', async () => {
+  await renderChart();
+  const toggle = screen.getByTitle(/X-axis scale/);
+  const linear = await currentData('gdat');
+  fireEvent.click(toggle);
+  expect(await currentData('gdat')).toBe('# time\tFree\tBound\tRate\n0.5\t5\t5\t10\n1\t2\t8\t2\n');
+  fireEvent.click(toggle);
+  expect(await currentData('gdat')).toBe(linear);
+});
