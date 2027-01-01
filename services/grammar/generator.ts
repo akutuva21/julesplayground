@@ -1,5 +1,6 @@
 import {
   BioSentence,
+  CompartmentSentence,
   InteractionSentence,
   DefinitionSentence,
   InitializationSentence,
@@ -13,13 +14,64 @@ import {
   defaultReverseRate,
 } from "./ontology";
 
-const isNumericToken = (value: string): boolean => /^[0-9.e-]+$/i.test(value);
+const isNumericToken = (value: string): boolean =>
+  /^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value);
+
+const OBSERVABLE_STATE_MODIFIERS: Record<string, { defaultSite: string; state: string }> = {
+  phosphorylated: { defaultSite: "y", state: "p" },
+  unphosphorylated: { defaultSite: "y", state: "u" },
+  active: { defaultSite: "act", state: "a" },
+  activated: { defaultSite: "act", state: "a" },
+  inactive: { defaultSite: "act", state: "i" },
+  inhibited: { defaultSite: "act", state: "i" },
+  ubiquitinated: { defaultSite: "ub", state: "u" },
+  methylated: { defaultSite: "me", state: "m" },
+  acetylated: { defaultSite: "ac", state: "a" },
+  cleaved: { defaultSite: "cl", state: "c" },
+};
+
+function formatObservablePattern(
+  rawPattern: string,
+  moleculeMap: Map<string, { sites: Set<string>; states: Record<string, Set<string>> }>,
+): string {
+  const trimmed = rawPattern.trim();
+  if (trimmed.includes("(")) return trimmed;
+
+  const totalMatch = trimmed.match(/^total\s+([A-Za-z_][A-Za-z0-9_]*)$/i);
+  if (totalMatch) return `${totalMatch[1]}()`;
+
+  const modMatch = trimmed.match(/^([A-Za-z]+)\s+([A-Za-z_][A-Za-z0-9_]*)$/);
+  if (modMatch) {
+    const modKey = modMatch[1].toLowerCase();
+    const molName = modMatch[2];
+    const modInfo = OBSERVABLE_STATE_MODIFIERS[modKey];
+    if (modInfo) {
+      const entry = moleculeMap.get(molName);
+      let matchedSite: string | undefined;
+      if (entry) {
+        for (const site of entry.sites) {
+          if (entry.states[site]?.has(modInfo.state)) {
+            matchedSite = site;
+            break;
+          }
+        }
+      }
+      const site = matchedSite ?? modInfo.defaultSite;
+      return `${molName}(${site}~${modInfo.state})`;
+    }
+  }
+
+  return `${trimmed}()`;
+}
 
 export class BNGLGenerator {
   static generate(sentences: BioSentence[]): string {
     const definitions = sentences.filter(
       (s) => s.type === "DEFINITION" && s.isValid,
     ) as DefinitionSentence[];
+    const compartments = sentences.filter(
+      (s) => s.type === "COMPARTMENT" && s.isValid,
+    ) as CompartmentSentence[];
     const interactions = sentences.filter(
       (s) => s.type === "INTERACTION" && s.isValid,
     ) as InteractionSentence[];
@@ -101,6 +153,14 @@ export class BNGLGenerator {
       }
     });
 
+    // Ensure initialized molecules exist in the symbol table.
+    initializations.forEach((init) => {
+      const name = init.molecule.name;
+      if (name && name !== "Null" && !moleculeMap.has(name)) {
+        moleculeMap.set(name, { sites: new Set(), states: {} });
+      }
+    });
+
     // Collect rates actually referenced by generated rules to avoid noisy parameter blocks.
     const requiredRates = new Set<string>();
     interactions.forEach((int) => {
@@ -131,6 +191,16 @@ export class BNGLGenerator {
     });
     lines.push("end parameters");
 
+    if (compartments.length > 0) {
+      lines.push("begin compartments");
+      compartments.forEach((comp) => {
+        const dim = comp.dimension ?? 3;
+        const vol = comp.volume ?? 1;
+        lines.push(`  ${comp.name} ${dim} ${vol}`);
+      });
+      lines.push("end compartments");
+    }
+
     // Molecule Types
     lines.push("begin molecule types");
     moleculeMap.forEach((data, name) => {
@@ -152,6 +222,11 @@ export class BNGLGenerator {
     lines.push("end molecule types");
 
     // Seed Species
+    const defaultCompartment =
+      compartments.find((c) => (c.dimension ?? 3) === 3)?.name ??
+      compartments[0]?.name;
+    const seedCompPrefix = defaultCompartment ? `@${defaultCompartment}:` : "";
+
     lines.push("begin seed species");
     if (initializations.length > 0) {
       initializations.forEach((init) => {
@@ -171,7 +246,7 @@ export class BNGLGenerator {
               return s;
             })
             .join(",");
-          lines.push(`  ${name}(${sitesStr}) ${init.count}`);
+          lines.push(`  ${seedCompPrefix}${name}(${sitesStr}) ${init.count}`);
         }
       });
     } else {
@@ -190,7 +265,7 @@ export class BNGLGenerator {
             return s;
           })
           .join(",");
-        lines.push(`  ${name}(${sitesStr}) 100`);
+        lines.push(`  ${seedCompPrefix}${name}(${sitesStr}) 100`);
       });
     }
     lines.push("end seed species");
@@ -201,7 +276,7 @@ export class BNGLGenerator {
       lines.push("  # User-defined observables");
       observables.forEach((obs) => {
         const obsName = obs.name || `Obs_${obs.pattern.replace(/\W+/g, '_')}`;
-        const patternWithParens = obs.pattern.includes('(') ? obs.pattern : `${obs.pattern}()`;
+        const patternWithParens = formatObservablePattern(obs.pattern, moleculeMap);
         lines.push(`  Molecules ${obsName} ${patternWithParens}`);
       });
     }
@@ -273,7 +348,7 @@ export class BNGLGenerator {
           break;
         }
 
-        case "synthesizes":
+        case "synthesizes": {
           // Source produces target from nothing
           const objEntry = moleculeMap.get(o);
           if (objEntry) {
@@ -288,9 +363,10 @@ export class BNGLGenerator {
                 return site;
               })
               .join(",");
-            lines.push(`  ${ruleName}: 0 -> ${o}(${objSitesStr}) ${rate}`);
+            lines.push(`  ${ruleName}: 0 -> ${seedCompPrefix}${o}(${objSitesStr}) ${rate}`);
           }
           break;
+        }
 
         case "degrades":
           // Target is degraded to nothing

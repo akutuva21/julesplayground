@@ -42,12 +42,16 @@ export interface SearchResult {
 // Singleton instances
 let embedder: Pipeline | null = null;
 let embeddingsIndex: EmbeddingsIndex | null = null;
+let embedderLoadPromise: Promise<Pipeline> | null = null;
+let embeddingsIndexPromise: Promise<EmbeddingsIndex> | null = null;
 let isLoading = false;
 let loadError: Error | null = null;
 
 export function resetSemanticSearchState() {
   embedder = null;
   embeddingsIndex = null;
+  embedderLoadPromise = null;
+  embeddingsIndexPromise = null;
   isLoading = false;
   loadError = null;
 }
@@ -57,9 +61,10 @@ export function resetSemanticSearchState() {
  */
 async function getEmbedder(): Promise<Pipeline> {
   if (embedder) return embedder;
+  if (embedderLoadPromise) return embedderLoadPromise;
 
   if (isLoading) {
-    // Wait for ongoing load
+    // Wait for an externally simulated in-progress load.
     while (isLoading) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -68,25 +73,31 @@ async function getEmbedder(): Promise<Pipeline> {
   }
 
   isLoading = true;
-  try {
-    console.log('[SemanticSearch] Loading embedding model...');
+  loadError = null;
+  embedderLoadPromise = (async () => {
+    try {
+      console.log('[SemanticSearch] Loading embedding model...');
 
-    // Use a small runtime loader that picks the correct transformers backend
-    // for the current environment (browser: UMD on window or CDN; Node: direct import).
-    // This centralizes the browser-safe logic and keeps the Vite build from
-    // accidentally pulling Node-only code into client chunks.
-    const { loadTransformersPipeline } = await import('@/src/utils/transformersLoader');
-    const pipeline = await loadTransformersPipeline();
-    embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+      // Use a small runtime loader that picks the correct transformers backend
+      // for the current environment (browser: UMD on window or CDN; Node: direct import).
+      // This centralizes the browser-safe logic and keeps the Vite build from
+      // accidentally pulling Node-only code into client chunks.
+      const { loadTransformersPipeline } = await import('@/src/utils/transformersLoader');
+      const pipeline = await loadTransformersPipeline();
+      embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
 
-    console.log('[SemanticSearch] Model loaded.');
-    return embedder;
-  } catch (err) {
-    loadError = err instanceof Error ? err : new Error(String(err));
-    throw loadError;
-  } finally {
-    isLoading = false;
-  }
+      console.log('[SemanticSearch] Model loaded.');
+      return embedder;
+    } catch (err) {
+      loadError = err instanceof Error ? err : new Error(String(err));
+      throw loadError;
+    } finally {
+      isLoading = false;
+      embedderLoadPromise = null;
+    }
+  })();
+
+  return embedderLoadPromise;
 }
 
 /**
@@ -94,17 +105,26 @@ async function getEmbedder(): Promise<Pipeline> {
  */
 async function getEmbeddingsIndex(): Promise<EmbeddingsIndex> {
   if (embeddingsIndex) return embeddingsIndex;
+  if (embeddingsIndexPromise) return embeddingsIndexPromise;
 
-  // Use Vite's BASE_URL or default to root
-  const baseUrl = import.meta.env?.BASE_URL || '/';
-  const response = await fetch(`${baseUrl}model-embeddings.json`);
-  if (!response.ok) {
-    throw new Error(`Failed to load embeddings index: ${response.status}`);
-  }
+  embeddingsIndexPromise = (async () => {
+    try {
+      // Use Vite's BASE_URL or default to root
+      const baseUrl = import.meta.env?.BASE_URL || '/';
+      const response = await fetch(`${baseUrl}model-embeddings.json`);
+      if (!response.ok) {
+        throw new Error(`Failed to load embeddings index: ${response.status}`);
+      }
 
-  embeddingsIndex = await response.json();
-  console.log(`[SemanticSearch] Loaded ${embeddingsIndex!.count} model embeddings.`);
-  return embeddingsIndex!;
+      embeddingsIndex = await response.json();
+      console.log(`[SemanticSearch] Loaded ${embeddingsIndex!.count} model embeddings.`);
+      return embeddingsIndex!;
+    } finally {
+      embeddingsIndexPromise = null;
+    }
+  })();
+
+  return embeddingsIndexPromise;
 }
 
 /**
@@ -122,7 +142,9 @@ export function cosineSimilarity(a: number[], b: number[]): number {
  * @returns Array of search results sorted by relevance
  */
 export async function semanticSearch(query: string, topK: number = 10): Promise<SearchResult[]> {
-  if (!query.trim()) return [];
+  if (!query.trim() || !Number.isFinite(topK)) return [];
+  const limit = Math.floor(topK);
+  if (limit <= 0) return [];
 
   // Load resources in parallel
   const [embed, index] = await Promise.all([
@@ -144,16 +166,21 @@ export async function semanticSearch(query: string, topK: number = 10): Promise<
     console.warn('[SemanticSearch][DEBUG] queryEmbedding length:', queryEmbedding && queryEmbedding.length);
   }
 
-  // Score all models
-  const scores: Array<{ model: ModelEmbedding; score: number }> = index.models.map(model => ({
-    model,
-    score: cosineSimilarity(queryEmbedding, model.embedding),
-  }));
+  // Score all models (coerce non-finite scores to -Infinity for sorting and 0 in output)
+  const scores: Array<{ model: ModelEmbedding; sortScore: number; score: number }> = index.models.map(model => {
+    const rawScore = cosineSimilarity(queryEmbedding, model.embedding);
+    const finite = Number.isFinite(rawScore);
+    return {
+      model,
+      sortScore: finite ? rawScore : -Infinity,
+      score: finite ? rawScore : 0,
+    };
+  });
 
   // Sort by score descending and take top K
-  scores.sort((a, b) => b.score - a.score);
+  scores.sort((a, b) => b.sortScore - a.sortScore);
 
-  return scores.slice(0, topK).map(({ model, score }) => ({
+  return scores.slice(0, limit).map(({ model, score }) => ({
     id: model.id,
     filename: model.filename,
     path: model.path,

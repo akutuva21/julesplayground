@@ -455,3 +455,40 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
   - `node scripts/check-suppression-budget.mjs`: PASS (no new suppressions)
   - `npm run test:fast`: PASS (154/154 files, 1,228/1,228 tests)
   - `npm run build:quick`: PASS
+
+
+---
+
+## 2027-01-01
+
+- **Branch / Base**: `fix/daily-redteam-2027-01-01` (base: `fix/daily-redteam-2026-12-31`, previous stacked PR: `#1251`; deduplicated against all open PRs `#1215`–`#1258` with zero file overlap)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-30 and 2026-12-31):
+  1. **Lane 3 — Interactive Analysis Panels & UI State / Search Services** (`services/analysis/ProfileLikelihood.ts`, `services/semanticSearch.ts`, `services/grammar/parser.ts`, `services/grammar/generator.ts`)
+  2. **Lane 4 — Analysis Services, Static Linter & Tool-Init Contracts** (`services/bnglLinter.ts`, `services/analysis/SobolSensitivity.ts`, `services/analysis/regularization.ts`, `services/historical/provenance/*`, `scripts/tool_init_safety_check.mjs`)
+- **Verified Fixes (4)**:
+  1. **Scale-blind `1e6` out-of-bounds penalty, finite `1e12` crossing spikes, and single-parameter budget overcount in `ProfileLikelihood`** (`services/analysis/ProfileLikelihood.ts`; regression test: `tests/services/profileLikelihoodRedteam.spec.ts`):
+     - Stepping outside nuisance bounds in `evaluateAt` returned a hardcoded `1e6 * (1 + violation^2)` penalty without simulating; whenever true SSR exceeded `1e6` (common for BioNetGen models with $10^3$–$10^5$ molecules), Nelder-Mead stepped slightly out-of-bounds to obtain a fabricated `minSSR = 1e6 << baselineSSR` and misclassified identifiable parameters as unidentifiable. Failed simulations inside `objective` also returned finite `1e12` instead of `Infinity`, leaking bogus `1e12` spikes into `bisectCrossing` points.
+     - Returned `Infinity` for out-of-bounds/non-finite parameters and failed simulations, passed inward-directed `initialStep` vectors so upper-bound initializations never collapse the simplex, evaluated `crossingVal` directly at the end of `bisectCrossing` (falling back to `threshold` if non-finite), and excluded each profiled parameter from its own nuisance count in `validateConfiguration` so single-parameter profiles are no longer falsely rejected by `MAX_PROFILE_SIMULATIONS`.
+  2. **False-positive `DIVISION_BY_ZERO` on decimal divisors `< 1`, broken `@Comp::` / `$` pattern parsing, and missed parameter/compartment checks in `bnglLinter`** (`services/bnglLinter.ts`; regression test: `tests/services/bnglLinterRedteam.spec.ts`):
+     - `checkRateExpressions` matched `/\/\s*0\b/`, which fires between `0` and `.` on every valid rate dividing by a decimal `< 1` (`kf / 0.5`, `kr / 0.05`), reporting false `severity: 'error'` `DIVISION_BY_ZERO` diagnostics while skipping `reverseRate`.
+     - `parsePattern` / `parseSingleMolecule` only stripped single-colon `@Comp:` prefixes and never stripped fixed-species `$` prefixes (and sliced inside parentheses on `@`), causing false `UNUSED_MOLECULE_TYPE` warnings and missed undefined molecule/component/state errors on valid BNG2/BNG3 `@EC::A(b)` and `@EC:$B(a)` patterns.
+     - Fixed zero-divisor detection for both forward and reverse rates, supported `@Comp::` and `$` prefixes plus parenthesis-safe molecule compartment suffixes, scanned derived parameter RHS and compartment size expressions in `checkUnusedParameters`, and stopped skipping `UNDEFINED_COMPARTMENT` when no `begin compartments` block is declared.
+  3. **Broken `"at site X"`, `+`-exponent scientific notation, trailing `"molecules"`/`"copies"`, dropped compartments, and invalid natural-language observables in Designer Mode** (`services/grammar/parser.ts`, `services/grammar/generator.ts`; regression test: `tests/services/designerGrammarRedteam.spec.ts`):
+     - `BioParser` failed on its own suggested examples: `"Kinase phosphorylates Substrate at site Y with rate 1e+2"` captured `site: "site"` and dropped `1e+2`; `"Initialize 50 Substrate molecules"` left `"Substrate molecules"` as the species name (producing an empty `begin seed species` block); and `1e+2` / `e` were misclassified by `isNumericToken`.
+     - `BNGLGenerator` silently discarded valid `COMPARTMENT` sentences, failed to prefix seed/synthesis species with the default compartment (required by `BNG2.pl`), and emitted raw English phrases like `Molecules pSub phosphorylated Substrate()`.
+     - Aligned numeric/rate token patterns with `validator.ts`, added optional `site` keyword and trailing count-noun stripping, emitted `begin compartments` with default compartment prefixes on seed/synthesis species, and translated natural-language observable modifiers (`phosphorylated`, `total`, `active`, etc.) into valid BNGL patterns verified against `BNG2.pl` (`EXIT 0`).
+  4. **Stale `loadError` poisoning concurrent retries, duplicate index fetches, and broken `topK <= 0` / `NaN` ranking in `semanticSearch`** (`services/semanticSearch.ts`; regression test: `tests/services/semanticSearchRedteam.spec.ts`):
+     - After a transient embedder load failure set `loadError`, retries never cleared `loadError`, causing concurrent waiting callers to throw the stale error even after the retry succeeded. Concurrent `getEmbeddingsIndex()` calls also fired duplicate `fetch('model-embeddings.json')` requests, negative `topK` sliced from the end of the array instead of returning `[]`, and `NaN` cosine similarity scores corrupted sort order.
+     - Cleared `loadError` on retry, deduplicated in-flight embedder and index promises, guarded `topK <= 0` / non-finite limits, and coerced non-finite similarity scores cleanly.
+- **Probed Clean**:
+  - `npm run test:tool-init` live browser BNG3 runtime safety check (`ode`, `ssa`, `nf` all OK, 0 runtime console errors).
+  - `services/bngl/mathUtils.ts` (`jacobiEigenDecomposition` rotation sign & convergence), `services/trajectoryEmbedding.ts`, `services/historical/provenance/ProvJsonLD.ts`, `services/historical/provenance/ROCrate.ts`.
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors across all 9 modified/added `.ts` files)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched)
+  - `npm run test:fast`: PASS (158/158 files, 1,245/1,245 tests)
+  - `npx vitest run --config vitest.full.config.ts tests/analysis/workerMath.spec.ts`: PASS (7/7 real BNG3 WASM parity tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
+  - Independent `BNG2.pl` oracle: EXIT 0 on Designer-generated compartmentalized BNGL and on `@EC::A(b)` / `@EC:$B(a)` / `kf/0.5` model.

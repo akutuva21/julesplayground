@@ -278,11 +278,13 @@ function validateConfiguration(
   }
   // Nelder-Mead evaluates its initial simplex before checking maxEval and can
   // overshoot the limit during a shrink/expansion step. Include a conservative
-  // nuisance-dimension allowance in the workload estimate.
-  const optimizerEvalBound = reoptimize && nuisanceParameterNames.length > 0
-    ? maxReoptEval + nuisanceParameterNames.length
-    : 1;
-  const estimatedSimulations = 1 + parameterNames.length * nGrid * optimizerEvalBound;
+  // nuisance-dimension allowance per profiled parameter (excluding the profiled
+  // parameter itself from its nuisance set).
+  const estimatedSimulations = 1 + parameterNames.reduce((sum, profiledName) => {
+    const otherCount = nuisanceParameterNames.filter((n) => n !== profiledName).length;
+    const optimizerEvalBound = reoptimize && otherCount > 0 ? maxReoptEval + otherCount : 1;
+    return sum + nGrid * optimizerEvalBound;
+  }, 0);
   if (estimatedSimulations > MAX_PROFILE_SIMULATIONS) {
     throw new AnalysisDataError(
       `Profile likelihood request could require ${estimatedSimulations} simulations; the limit is ${MAX_PROFILE_SIMULATIONS}. Reduce nGrid, the number of profiled parameters, or maxReoptEval.`,
@@ -405,32 +407,23 @@ export async function profileLikelihood(
       };
 
       const objective = async (x: number[]): Promise<number> => {
-        let penalty = 0;
         const overrides = { ...parameters, [paramName]: fixedVal };
-        otherParams.forEach((n, i) => {
+        for (let i = 0; i < otherParams.length; i++) {
+          const n = otherParams[i];
           const b = otherBounds[i];
           const raw = b.min > 0 && b.max > 0 ? Math.exp(x[i]) : x[i];
-          if (!Number.isFinite(raw)) {
-            penalty += 1e12;
-            overrides[n] = warmStart[n];
-          } else if (raw < b.min) {
-            penalty += 1e6 * (1 + (b.min - raw) ** 2);
-            overrides[n] = b.min;
-          } else if (raw > b.max) {
-            penalty += 1e6 * (1 + (raw - b.max) ** 2);
-            overrides[n] = b.max;
-          } else {
-            overrides[n] = raw;
+          if (!Number.isFinite(raw) || raw < b.min || raw > b.max) {
+            return Infinity;
           }
-        });
-        if (penalty > 0) return penalty;
+          overrides[n] = raw;
+        }
         try {
           const result = await simulate(overrides);
           const data = validateSimulationData(result?.data, observables, `profile for "${paramName}"`);
           return computeSSR(data, experimentalData, observables);
         } catch (error) {
           if (signal?.aborted || isAbortError(error)) throw error;
-          return 1e12;
+          return Infinity;
         }
       };
 
@@ -439,10 +432,21 @@ export async function profileLikelihood(
         const v = Math.min(b.max, Math.max(b.min, warmStart[n]));
         return b.min > 0 && b.max > 0 ? Math.log(v) : v;
       });
+      const initialStep = otherParams.map((_, i) => {
+        const b = otherBounds[i];
+        const useLog = b.min > 0 && b.max > 0;
+        const lo = useLog ? Math.log(b.min) : b.min;
+        const hi = useLog ? Math.log(b.max) : b.max;
+        const defaultStep = Math.abs(x0[i]) > 1e-10 ? 0.1 * Math.abs(x0[i]) : 0.1;
+        const step = Math.min(defaultStep, 0.25 * (hi - lo));
+        if (x0[i] + step <= hi) return step;
+        return -Math.min(step, x0[i] - lo);
+      });
       try {
         const optResult = await nelderMead(objective, x0, {
           maxEval: maxReoptEval,
           ftol: 1e-6,
+          initialStep,
           signal,
         });
         return { cost: optResult.value, optParams: decode(optResult.x) };
@@ -479,14 +483,12 @@ export async function profileLikelihood(
       let lo = inVal;
       let hi = outVal;
       let warm = inParams;
-      let lastCost = threshold;
       const tol = 1e-4 * Math.max(1e-12, Math.abs(baseValue));
       const useLog = lo > 0 && hi > 0;
       for (let step = 0; step < crossingBisectionSteps; step++) {
         if (Math.abs(hi - lo) <= tol) break;
         const mid = useLog ? Math.exp(0.5 * (Math.log(lo) + Math.log(hi))) : 0.5 * (lo + hi);
         const res = await evaluateAt(mid, warm);
-        lastCost = res.cost;
         if (Number.isFinite(res.cost) && res.cost <= threshold) {
           lo = mid;
           warm = res.optParams;
@@ -495,7 +497,11 @@ export async function profileLikelihood(
         }
       }
       const crossingVal = useLog ? Math.exp(0.5 * (Math.log(lo) + Math.log(hi))) : 0.5 * (lo + hi);
-      return { val: crossingVal, cost: Number.isFinite(lastCost) ? lastCost : threshold };
+      const crossingRes = await evaluateAt(crossingVal, warm);
+      return {
+        val: crossingVal,
+        cost: Number.isFinite(crossingRes.cost) ? crossingRes.cost : threshold,
+      };
     };
 
     let ciLow: number | null = null;
