@@ -457,13 +457,18 @@ export const ResultsChart: React.FC<ResultsChartProps & {
             : activeMathApi
               ? activeMathApi.evaluateExpression(expr.expression, variables)
               : null;
-          newPoint[expr.name] = value ?? 0;
+          // Recharts breaks the line at null. CSV leaves a gap and GDAT writes NaN.
+          newPoint[expr.name] = value;
         }
       }
 
       return newPoint;
     });
   }, [results, selectedResults, sourceData, sourceSpeciesData, expressions, selectedSuffix, model, bnglPatternProjections, loadedMathApi]);
+
+  const undefinedExpressions = useMemo(() => expressions
+    .filter((expr) => expr.type === 'math' && chartData.some((row) => row[expr.name] === null))
+    .map((expr) => expr.name), [chartData, expressions]);
 
   const speciesToPlot = useMemo(
     () => (results?.headers ?? []).filter(h => h !== 'time'),
@@ -774,6 +779,12 @@ export const ResultsChart: React.FC<ResultsChartProps & {
           </div>
         )}
       </div>
+
+      {undefinedExpressions.length > 0 && (
+        <p role="status" className="px-4 py-2 text-xs text-amber-800 dark:text-amber-300">
+          Undefined values in {undefinedExpressions.join(', ')} appear as gaps in the chart, empty CSV cells and NaN in GDAT.
+        </p>
+      )}
 
       {/* External legend */}
       {useExternalLegend && (
