@@ -3,19 +3,18 @@
  * Runs two simulations with different parameters and shows results together.
  */
 
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { Suspense, lazy, useMemo, useState, useCallback } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { Card } from './ui/Card';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { bnglService } from '../services/bnglService';
 import { CHART_COLORS } from '../src/utils/chartColors';
-import { TimeSeriesChart, TimeSeriesSeries } from './charts/TimeSeriesChart';
+import type { TimeSeriesSeries } from './charts/TimeSeriesChart';
 import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 import { toggleSetMember } from '../services/collections';
-import { ResultsExportControl } from './ResultsExportDialog';
-import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../services/resultsExport';
-import { toCsvTable } from '../src/utils/download';
+
+const ComparisonResultsView = lazy(() => import('./ComparisonResultsView'));
 
 interface ComparisonPanelProps {
   model: BNGLModel | null;
@@ -188,72 +187,16 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
     });
   }, [observablesToPlot, displayedFactor]);
 
-  const handleToggleObservable = (name: string) => {
+  const handleToggleObservable = useCallback((name: string) => {
     setVisibleObservables((prev) => toggleSetMember(prev, name));
-  };
+  }, []);
 
-  const handleIsolateObservable = (name: string) => {
+  const handleIsolateObservable = useCallback((name: string) => {
     setVisibleObservables((prev) => {
-      if (prev.size === 1 && prev.has(name)) return new Set(chartSeries.map(s => s.name));
+      if (prev.size === 1 && prev.has(name)) return new Set(chartSeries.map((s) => s.name));
       return new Set([name]);
     });
-  };
-
-  const exportDescriptor = useMemo(() => {
-    if (!baseResults || !comparisonResults || !mergedData || mergedData.length === 0) return null;
-    const allHeaders = Object.keys(mergedData[0] ?? {});
-    const currentHeaders = allHeaders.filter((header) => header === 'time' || visibleObservables.has(header));
-    const currentRows = mergedData.map((row) => Object.fromEntries(currentHeaders.map((header) => [header, row[header]])));
-    const differenceRows = baseResults.data.map((point, index) => {
-      const modified = comparisonResults.data[index] ?? {};
-      return Object.fromEntries([
-        ['time', point.time],
-        ...observableNames.map((name) => [name, (modified[name] ?? 0) - (point[name] ?? 0)]),
-      ]);
-    });
-    const differenceHeaders = ['time', ...observableNames];
-    const differenceArtifact = createTextArtifact({
-      id: 'comparison-differences',
-      label: 'Derived differences',
-      kind: 'analysis',
-      description: 'Modified-scenario minus base-scenario values at each shared time point.',
-      format: { value: 'csv', label: 'CSV' },
-      path: 'analysis/differences.csv',
-      mimeType: 'text/csv',
-      selectedByDefault: true,
-      estimatedBytes: differenceRows.length * Math.max(1, differenceHeaders.length) * 18,
-      build: () => toCsvTable(differenceRows, differenceHeaders),
-    });
-
-    return createStructuredAnalysisResultsExportDescriptor({
-      analysisType: 'What-if comparison',
-      filenamePrefix: 'what-if-comparison',
-      result: { base: baseResults, modified: comparisonResults },
-      resultFileName: 'comparison-result',
-      resultLabel: 'Base and modified simulation results',
-      resultDescription: 'Both complete trajectories used in the comparison.',
-      modelSource: comparisonModelSource,
-      settings: {
-        parameter: displayedParam,
-        multiplier: displayedFactor,
-      },
-      fullTable: {
-        path: 'data/comparison-trajectories.csv',
-        label: 'Complete comparison trajectories',
-        description: 'Base and modified observable values aligned by time.',
-        rows: mergedData,
-        headers: allHeaders,
-      },
-      fullAdditionalArtifacts: [differenceArtifact],
-      currentTable: currentHeaders.length > 1 ? {
-        path: 'data/current-view.csv',
-        label: 'Current comparison view',
-        description: 'The currently visible base and modified series.',
-        rows: currentRows,
-        headers: currentHeaders,
-      } : undefined,
-    });
-  }, [baseResults, comparisonModelSource, comparisonResults, displayedFactor, displayedParam, mergedData, observableNames, visibleObservables]);
+  }, [chartSeries]);
 
   const chartSeriesKey = chartSeries.map((s) => s.name).join('\0');
   const [prevSeriesKey, setPrevSeriesKey] = useState(chartSeriesKey);
@@ -265,7 +208,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
   if (!model) {
     return (
       <Card className="p-4">
-        <p className="text-slate-500 dark:text-slate-400">
+        <p className="text-slate-600 dark:text-slate-300">
           Parse a model to use comparison features.
         </p>
       </Card>
@@ -278,12 +221,6 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
         <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">
           What-If Comparison
         </h3>
-        {exportDescriptor && visibleObservables.size === 0 && (
-          <span role="status" className="text-xs text-slate-600 dark:text-slate-300">
-            Show a series to export the current view, or choose Full result.
-          </span>
-        )}
-        {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
       </div>
 
       <p className="text-sm text-slate-600 dark:text-slate-300 mb-4">
@@ -299,7 +236,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
             id="comparison-param-select"
             value={effectiveSelectedParam}
             onChange={(e) => setSelectedParam(e.target.value)}
-            className="w-full rounded border border-slate-300 dark:border-slate-600 dark:border-slate-600 px-2 py-1.5 text-sm bg-white dark:bg-slate-900 dark:bg-slate-800"
+            className="w-full rounded border border-slate-300 dark:border-slate-600 px-2 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
           >
             <option value="">Select parameter...</option>
             {parameterEntries.map(([name, value]) => (
@@ -318,7 +255,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
             id="comparison-factor-select"
             value={comparisonFactor}
             onChange={(e) => setComparisonFactor(Number(e.target.value))}
-            className="w-full rounded border border-slate-300 dark:border-slate-600 dark:border-slate-600 px-2 py-1.5 text-sm bg-white dark:bg-slate-900 dark:bg-slate-800"
+            className="w-full rounded border border-slate-300 dark:border-slate-600 px-2 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
           >
             <option value={0.1}>0.1×</option>
             <option value={0.5}>0.5×</option>
@@ -341,49 +278,41 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
       </div>
 
       {error && (
-        <div className="mb-4 p-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-sm rounded">
+        <div role="alert" className="mb-4 p-2 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-sm rounded">
           {error}
         </div>
       )}
 
       {!baseResults && (
-        <div className="p-4 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded text-center text-slate-500 dark:text-slate-300">
+        <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded text-center text-slate-600 dark:text-slate-300">
           Run a simulation first to enable comparison.
         </div>
       )}
 
-      {mergedData && (
-        <div className="mt-4">
-          <div className="flex flex-wrap items-center gap-4 mb-4 text-xs">
-            <span className="flex items-center gap-1.5 px-2 py-1 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded border border-slate-100 dark:border-slate-700">
-              <span className="w-6 h-0.5 bg-slate-400"></span>
-              <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">Base Model</span>
-            </span>
-            <span className="flex items-center gap-1.5 px-2 py-1 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded border border-slate-100 dark:border-slate-700">
-              <span className="w-6 h-0.5 bg-slate-400 border-dashed" style={{ borderBottom: '2px dashed' }}></span>
-              <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">
-                Modified ({displayedParam} × {displayedFactor}×)
-              </span>
-            </span>
-            {controlsOutOfSync && (
-              <span role="status" className="text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2 py-1 rounded">
-                Settings changed — click Compare to update plot.
-              </span>
-            )}
-          </div>
-
-          <div className="h-[450px] w-full">
-            <TimeSeriesChart
-              data={mergedData}
-              series={chartSeries}
-              visibleSeries={visibleObservables}
-              onSeriesToggle={handleToggleObservable}
-              onSeriesIsolate={handleIsolateObservable}
-              yAxisLabel="Concentration"
-              animationDuration={1500}
-            />
-          </div>
-        </div>
+      {mergedData && baseResults && comparisonResults && (
+        <Suspense
+          fallback={
+            <div className="mt-4 flex h-[450px] items-center justify-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+              <LoadingSpinner className="w-4 h-4" />
+              <span>Loading comparison chart...</span>
+            </div>
+          }
+        >
+          <ComparisonResultsView
+            baseResults={baseResults}
+            comparisonResults={comparisonResults}
+            mergedData={mergedData}
+            observableNames={observableNames}
+            chartSeries={chartSeries}
+            visibleObservables={visibleObservables}
+            onToggleObservable={handleToggleObservable}
+            onIsolateObservable={handleIsolateObservable}
+            displayedParam={displayedParam}
+            displayedFactor={displayedFactor}
+            controlsOutOfSync={controlsOutOfSync}
+            comparisonModelSource={comparisonModelSource}
+          />
+        </Suspense>
       )}
     </Card>
   );

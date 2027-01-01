@@ -1,9 +1,10 @@
-import React, { createContext, useContext, useState, Children } from 'react';
+import React, { createContext, useContext, useId, useState, Children } from 'react';
 
 interface TabsContextType {
   activeIndex: number;
   setActiveIndex: (index: number) => void;
   onActiveIndexChange?: (index: number) => void;
+  idPrefix: string;
 }
 
 const TabsContext = createContext<TabsContextType | null>(null);
@@ -11,6 +12,7 @@ const TabsContext = createContext<TabsContextType | null>(null);
 export const Tabs: React.FC<{ children: React.ReactNode; activeIndex?: number; onActiveIndexChange?: (idx: number) => void }> = ({ children, activeIndex: activeIndexProp, onActiveIndexChange }) => {
   const isControlled = typeof activeIndexProp === 'number';
   const [uncontrolledIndex, setUncontrolledIndex] = useState(0);
+  const idPrefix = useId();
 
   const resolvedActiveIndex = isControlled ? (activeIndexProp as number) : uncontrolledIndex;
 
@@ -21,7 +23,7 @@ export const Tabs: React.FC<{ children: React.ReactNode; activeIndex?: number; o
     if (onActiveIndexChange) onActiveIndexChange(idx);
   };
   return (
-    <TabsContext.Provider value={{ activeIndex: resolvedActiveIndex, setActiveIndex, onActiveIndexChange }}>
+    <TabsContext.Provider value={{ activeIndex: resolvedActiveIndex, setActiveIndex, onActiveIndexChange, idPrefix }}>
       <div className="flex h-full min-h-0 flex-col">{children}</div>
     </TabsContext.Provider>
   );
@@ -49,8 +51,8 @@ function isTabElement(node: React.ReactNode): node is React.ReactElement<TabProp
 
   if (node.type === Tab) return true;
 
-  const anyType = node.type as any;
-  const name = anyType?.displayName ?? anyType?.name;
+  const componentType = node.type as { displayName?: string; name?: string } | null;
+  const name = componentType?.displayName ?? componentType?.name;
   return name === 'Tab';
 }
 
@@ -59,18 +61,21 @@ interface TabProps {
   isActive?: boolean;
   onClick?: () => void;
   dataTabIndex?: number;
+  tabId?: string;
+  panelId?: string;
 }
 
-export const Tab: React.FC<TabProps> = ({ children, isActive, onClick, dataTabIndex }) => {
+export const Tab: React.FC<TabProps> = ({ children, isActive, onClick, dataTabIndex, tabId, panelId }) => {
   const activeClasses = 'border-primary text-primary dark:text-primary-300';
-  const inactiveClasses = 'border-transparent text-slate-500 hover:text-slate-700 hover:border-stone-300 dark:text-slate-300 dark:hover:text-slate-100 dark:hover:border-slate-500';
+  const inactiveClasses = 'border-transparent text-slate-600 hover:text-slate-800 hover:border-stone-300 dark:text-slate-300 dark:hover:text-slate-100 dark:hover:border-slate-500';
   return (
     <button
-      id={`tab-${dataTabIndex}`}
+      id={tabId ?? `tab-${dataTabIndex}`}
       type="button"
       role="tab"
-      aria-selected={isActive}
-      aria-controls={`tabpanel-${dataTabIndex}`}
+      aria-selected={Boolean(isActive)}
+      aria-controls={panelId ?? `tabpanel-${dataTabIndex}`}
+      tabIndex={isActive ? 0 : -1}
       onClick={onClick}
       data-tab-index={dataTabIndex}
       className={`whitespace-nowrap py-3 px-1 border-b-2 font-medium text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-t-sm ${isActive ? activeClasses : inactiveClasses}`}
@@ -82,18 +87,18 @@ export const Tab: React.FC<TabProps> = ({ children, isActive, onClick, dataTabIn
 
 Tab.displayName = 'Tab';
 
-export const TabList: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const TabList: React.FC<{ children: React.ReactNode; ariaLabel?: string }> = ({ children, ariaLabel = 'Section tabs' }) => {
   const context = useContext(TabsContext);
   if (!context) throw new Error('TabList must be used within a Tabs component');
-  const { activeIndex, setActiveIndex } = context;
-  const navRef = React.useRef<HTMLElement>(null);
+  const { activeIndex, setActiveIndex, idPrefix } = context;
+  const listRef = React.useRef<HTMLDivElement>(null);
 
   const items = flattenChildren(children);
   let currentTabIndex = 0;
 
   const getTabButtons = React.useCallback(() => {
-    if (!navRef.current) return [] as HTMLElement[];
-    return Array.from(navRef.current.querySelectorAll<HTMLElement>('[role="tab"]'));
+    if (!listRef.current) return [] as HTMLElement[];
+    return Array.from(listRef.current.querySelectorAll<HTMLElement>('[role="tab"]'));
   }, []);
 
   const handleKeyDown = React.useCallback((e: React.KeyboardEvent) => {
@@ -133,7 +138,7 @@ export const TabList: React.FC<{ children: React.ReactNode }> = ({ children }) =
 
   return (
     <div className="border-b border-stone-200 dark:border-slate-700">
-      <nav ref={navRef} className="-mb-px flex space-x-6 overflow-x-auto" aria-label="Tabs" role="tablist" onKeyDown={handleKeyDown}>
+      <div ref={listRef} className="-mb-px flex space-x-6 overflow-x-auto" aria-label={ariaLabel} role="tablist" onKeyDown={handleKeyDown}>
         {items.map((child, itemIdx) => {
           // Keys are required here because we're returning an array from `map`.
           const explicitKey = React.isValidElement(child) ? child.key : null;
@@ -156,9 +161,11 @@ export const TabList: React.FC<{ children: React.ReactNode }> = ({ children }) =
             isActive: currentIndex === activeIndex,
             onClick: () => setActiveIndex(currentIndex),
             dataTabIndex: currentIndex,
+            tabId: `${idPrefix}-tab-${currentIndex}`,
+            panelId: `${idPrefix}-tabpanel-${currentIndex}`,
           });
         })}
-      </nav>
+      </div>
     </div>
   );
 };
@@ -172,12 +179,12 @@ export const TabPanels: React.FC<{ children: React.ReactNode[] | React.ReactNode
 
   // Clone the active panel to add aria-labelledby
   if (React.isValidElement(activeItem)) {
-    const tabId = `tab-${context.activeIndex}`;
+    const tabId = `${context.idPrefix}-tab-${context.activeIndex}`;
     return (
       <div className="mt-4 flex-1 min-h-0 overflow-hidden">
-        {React.cloneElement(activeItem as React.ReactElement<any>, {
+        {React.cloneElement(activeItem as React.ReactElement<Record<string, unknown>>, {
           'aria-labelledby': tabId,
-          id: `tabpanel-${context.activeIndex}`,
+          id: `${context.idPrefix}-tabpanel-${context.activeIndex}`,
         })}
       </div>
     );

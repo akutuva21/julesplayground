@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { OKABE_ITO } from '../../utils/chartColors';
-import { escapeXml } from '../../../services/historical';
+import { escapeXml } from '../../../services/bngl/xmlUtils';
 
 export interface FigurePanel {
   id: string;
