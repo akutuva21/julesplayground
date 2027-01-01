@@ -480,3 +480,60 @@ Create 26 independent molecule types `S0()` through `S25()`. Set parameter `k 1`
 | Medium | At full range with “Showing 25 of 26”, export Current view, then Show all 26 and repeat. Both CSVs included 9,250 events from 26 channels. | `3a6788be` exports 9,240 events from 25 channels by default. Show all and Full result preserve all 9,250. |
 
 **Verification.** Five regression cases failed on the base. Passed 16 focused tests, 1,210 fast tests, 933 full safe tests, Chromium WASM smoke, type-check, changed-file ESLint (five warnings), suppression and dead-code budgets, quick build and dist verification (104 JS chunks and seven WASM artifacts). Compared exported rows before and after the rebuild. All event indices, times and channel indices matched. Workspace lint reported 167 errors outside modified files. Full Knip reported existing unused code.
+
+## 2026-12-31 — Time courses and steady-state exports
+
+**Seed** `2026-12-31-ff89e04376ebe4cec8da905e` (New York date plus 12 random bytes). Draw the first unsigned big-endian 32 bits of SHA-256 of `seed:counter`, starting at 0, modulo the choice count. Entry choices were blank, gallery, partial, share and narrow. The first draw picked **blank**. Apply descending Fisher–Yates to editor, solvers, analysis, views, persist and tools with the remaining draws. Chromium used Vite preview of #1250 at `606e8f50` with local catalog fixtures. Reviewed the descriptions and file lists of 33 open PRs, including #1225 on expression entry and #1237 on Reset View.
+
+### Journey in draw order
+
+1. Cleared Monaco at 1440×900. Moved a parameter slider, changed kf from 0.1 to 5 and renamed PhosA before Run. The curves and legend changed. Pasted malformed BNGL. The three curves cleared and Run disabled. The trace contained four expected syntax diagnostics on lines 4, 4, 7 and 10 plus the worker parse error. Opened Designer and renamed the file.
+2. Drag-zoomed to ticks 2–34, hid a series (three paths to two), changed Y scale, exercised Contact Map, Regulatory, Rules, Influence, Reaction network analysis and Rule Cartoons. Rotated the 426-model UMAP, switched between 3D and 2D, ran a trajectory ensemble and selected Run #1.
+3. Saved, diffed and restored versions. Shared kf 0.42, opened the link and reloaded. Both loads preserved the value. Exported and re-imported BNGL and SBML, exported NET and ODE and downloaded the chart ZIP. Reused its GDAT in Parameter Estimation (81 time points, three matched observables, RMSE 1.16e-7).
+4. `npm run test:tool-init` passed ODE, SSA and NFsim. No `test:mcp-conformance` script exists.
+5. Ran a 1D parameter scan, steady state, local sensitivity, fitting data generation, bifurcation, What-If Compare and temporal SSA. Checked model switches and inspected Sobol, Profile Likelihood, ABC-SMC, Flux, Verification, PK/PD and Jupyter controls.
+6. ODE, SSA, NFsim, PLA, PSA and Auto each produced three curves. Switched to Network on a rapid rerun. Raised A0/B0 to 5,000,000/4,000,000, edited kf to 0.98 while SSA was running and cancelled. Run re-enabled. Undo and redo returned 0.1 and 0.98. Restored the small model and double-clicked ODE Run. No uncaught page errors or failed network requests. At 1024×680 the horizontal overflow checks passed on Time Courses, Network and Network with Explorer. Toggled dark mode.
+
+### Targeted Playwright findings and rebuilt replay
+
+Parse and run the following model. For each download choose Export → Current view → Data → GDAT and inspect the file inside the ZIP if a figure is included. The four discrepancies produced no console errors.
+
+```bngl
+begin model
+begin parameters
+  kf 0.1
+  kr 0.05
+  kcat 0.2
+  A0 100
+  B0 80
+end parameters
+begin molecule types
+  A(b,p~u~p)
+  B(a)
+end molecule types
+begin seed species
+  A(b,p~u) A0
+  B(a) B0
+end seed species
+begin observables
+  Molecules FreeA A(b,p~u)
+  Molecules BoundAB A(b!1).B(a!1)
+  Molecules PhosA A(p~p)
+end observables
+begin reaction rules
+  Bind: A(b,p~u) + B(a) <-> A(b!1,p~u).B(a!1) kf, kr
+  Catalyze: A(b!1,p~u).B(a!1) -> A(b,p~p) + B(a) kcat
+end reaction rules
+end model
+simulate({method=>"ode",t_end=>40,n_steps=>80})
+```
+
+| Severity | Reproduction and evidence on base | Verified after rebuild |
+|---|---|---|
+| High | Open Steady State after the ODE run. At the displayed endpoint t = 40 the CSV listed PhosA, BoundAB and FreeA. GDAT gave three rows beginning with NaN under “observable value” because it sent the ranked text labels to a numeric writer. | `fb840ea2` writes one row at 40 under time, PhosA, BoundAB and FreeA. The values still match the ranked CSV. |
+| High | In Time Courses add the math expression Rate = FreeA / time. The dashed path started at (86, 312) and the first GDAT row was 0, 100, 0, 0, 0. The evaluator's undefined result became a measured zero. | `fc04ea95` shows a warning and starts the curve at t = 0.5 (x = 92.525). GDAT records NaN at zero and 53.76427535871662 at 0.5. CSV leaves the missing cell empty. |
+| Medium | On the original linear chart toggle X to Log, without zoom. The plot excluded t = 0 but Current view still had 81 rows starting at zero. | `6f7066f5` exports 80 samples starting at 0.5 in original units. Returning to linear restores all 81. |
+| High | With Rate visible on the linear chart, click Search and enter BoundAB. The legend and GDAT contained only BoundAB but the DOM had two path.recharts-line-curve elements. The extra dashed line had no legend entry. | `206a767b` leaves one path, one legend entry and one observable column. The regression also checks searching for Rate and returning to All. |
+| Low, open | Immediately after consecutive successful exports at 1440×900, return to Time Courses, expand Custom Expressions and click Add. The bottom-right success alert intercepted the pointer for the first 4.5-second attempt. | Retrying with a longer wait allowed the toast to clear. No toast change in this PR. |
+
+**Local verification.** Each new test failed before its fix and passed afterward. Four focused tests, 1,214 fast and 933 full safe tests, type-check, quick build, dist verification (104 JS chunks, seven WASM artifacts), Chromium WASM smoke, suppression and dead-code budgets passed. All four targeted browser assertions passed against the rebuilt preview. Changed-file ESLint reported zero errors and eight warnings. Workspace lint reported 167 errors elsewhere. Full Knip listed existing unused items.
