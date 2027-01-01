@@ -457,13 +457,19 @@ export const ResultsChart: React.FC<ResultsChartProps & {
             : activeMathApi
               ? activeMathApi.evaluateExpression(expr.expression, variables)
               : null;
-          newPoint[expr.name] = value ?? 0;
+          // Recharts breaks the line at null. CSV leaves a gap and GDAT writes NaN.
+          newPoint[expr.name] = value;
         }
       }
 
       return newPoint;
     });
   }, [results, selectedResults, sourceData, sourceSpeciesData, expressions, selectedSuffix, model, bnglPatternProjections, loadedMathApi]);
+
+  // Keep untransformed, full-resolution samples for the current-view export.
+  const timeSeriesRows = useMemo(() => xAxisScale === 'log'
+    ? chartData.filter(({ time }) => Number.isFinite(time) && time > 0)
+    : chartData, [chartData, xAxisScale]);
 
   const speciesToPlot = useMemo(
     () => (results?.headers ?? []).filter(h => h !== 'time'),
@@ -483,34 +489,31 @@ export const ResultsChart: React.FC<ResultsChartProps & {
   }, [visibleSpecies, plotSeriesKeys, onVisibleSpeciesChange]);
 
   const plotData = useMemo(() => {
-    if (!chartData || chartData.length === 0) return [];
     const useLogX = xAxisScale === 'log';
     const useLogY = yAxisScale === 'log';
-    if (!useLogX && !useLogY) return chartData;
+    if (!useLogX && !useLogY) return timeSeriesRows;
 
-    return chartData
-      .filter(point => !useLogX || (typeof point.time === 'number' && point.time > 0))
-      .map((point) => {
-        const next: Record<string, any> = { ...point };
+    return timeSeriesRows.map((point) => {
+      const next: Record<string, any> = { ...point };
 
-        if (useLogX && typeof point.time === 'number' && point.time > 0) {
-          next.__time = Math.log10(point.time);
-        }
+      if (useLogX) {
+        next.__time = Math.log10(point.time);
+      }
 
-        if (useLogY) {
-          plotSeriesKeys.forEach((seriesKey) => {
-            const val = point[seriesKey];
-            if (typeof val === 'number' && val > 0) {
-              next[`__${seriesKey}`] = Math.log10(val);
-            } else {
-              next[`__${seriesKey}`] = null;
-            }
-          });
-        }
+      if (useLogY) {
+        plotSeriesKeys.forEach((seriesKey) => {
+          const val = point[seriesKey];
+          if (typeof val === 'number' && val > 0) {
+            next[`__${seriesKey}`] = Math.log10(val);
+          } else {
+            next[`__${seriesKey}`] = null;
+          }
+        });
+      }
 
-        return next;
-      });
-  }, [chartData, plotSeriesKeys, xAxisScale, yAxisScale]);
+      return next;
+    });
+  }, [timeSeriesRows, plotSeriesKeys, xAxisScale, yAxisScale]);
 
   const handleMouseDown = useCallback((e: any) => {
     if (e && e.activeLabel) {
@@ -553,6 +556,15 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (filterMode === 'search') return searchTerm.trim() === '' ? true : name.toLowerCase().includes(searchTerm.toLowerCase());
     return true;
   }, [filterMode, searchTerm]);
+  const filteredExpressions = useMemo(
+    () => expressions.filter((expr) => filterVisibleSpecies(expr.name)),
+    [expressions, filterVisibleSpecies],
+  );
+
+  const undefinedExpressions = useMemo(() => filteredExpressions
+    .filter((expr) => expr.type === 'math' && timeSeriesRows.some((row) => row[expr.name] === null))
+    .map((expr) => expr.name), [timeSeriesRows, filteredExpressions]);
+
   const currentDomain = zoomHistory.length > 0 ? zoomHistory[zoomHistory.length - 1] : undefined;
   const highlightSet = useMemo(() => new Set(highlightedSeries), [highlightedSeries]);
 
@@ -625,7 +637,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (plotData.length === 0) return ['dataMin', 'dataMax'] as const;
 
     const activeLogKeys = plotSeriesKeys
-      .filter((key) => visibleSpecies.has(key))
+      .filter((key) => visibleSpecies.has(key) && filterVisibleSpecies(key))
       .map((key) => `__${key}`);
     let minVal = Infinity;
     let maxVal = -Infinity;
@@ -642,7 +654,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (minVal === Infinity || maxVal === -Infinity) return ['dataMin', 'dataMax'] as const;
     const padding = Math.max(1e-6, maxVal - minVal) * 0.08;
     return [minVal - padding, maxVal + padding] as const;
-  }, [currentDomain, plotData, plotSeriesKeys, visibleSpecies, yAxisScale]);
+  }, [currentDomain, filterVisibleSpecies, plotData, plotSeriesKeys, visibleSpecies, yAxisScale]);
 
   const filteredSpecies = useMemo(
     () => speciesToPlot.filter(filterVisibleSpecies).map((name, colorIndex) => ({ name, colorIndex })),
@@ -656,15 +668,14 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         color: CHART_COLORS[colorIndex % CHART_COLORS.length],
         inactive: !visibleSpecies.has(name),
       })),
-      ...expressions
-        .filter((expr) => filterVisibleSpecies(expr.name))
+      ...filteredExpressions
         .map((expr) => ({
           value: expr.name,
           color: expr.color,
           inactive: !visibleSpecies.has(expr.name),
         })),
     ],
-    [expressions, filterVisibleSpecies, filteredSpecies, visibleSpecies],
+    [filteredExpressions, filteredSpecies, visibleSpecies],
   );
 
   const buildExportDescriptor = useCallback(async () => {
@@ -672,10 +683,10 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     const currentViewSeries = plotSeriesKeys.filter((name) =>
       (visibleSpecies.size === 0 || visibleSpecies.has(name)) && filterVisibleSpecies(name));
     const currentViewHeaders = ['time', ...currentViewSeries];
-    const visibleRows = chartData.filter((row) => {
+    const visibleRows = timeSeriesRows.filter((row) => {
       if (!currentDomain) return true;
       const time = typeof row.time === 'number' ? row.time : Number(row.time);
-      const xValue = xAxisScale === 'log' && time > 0 ? Math.log10(time) : time;
+      const xValue = xAxisScale === 'log' ? Math.log10(time) : time;
       return Number.isFinite(xValue)
         && typeof currentDomain.x1 === 'number'
         && typeof currentDomain.x2 === 'number'
@@ -695,7 +706,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
       currentFigureSvg: () => wrapperRef?.querySelector('svg')?.outerHTML ?? null,
       requestFullSpeciesData: onRequestSpeciesData,
     });
-  }, [chartData, currentDomain, filterVisibleSpecies, modelSource, onRequestSpeciesData, plotSeriesKeys, results, simulationOptions, visibleSpecies, wrapperRef, xAxisScale]);
+  }, [timeSeriesRows, currentDomain, filterVisibleSpecies, modelSource, onRequestSpeciesData, plotSeriesKeys, results, simulationOptions, visibleSpecies, wrapperRef, xAxisScale]);
 
   if (!results || sourceData.length === 0) {
     return (
@@ -758,7 +769,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
               yDomain={yDomain}
               formatAxisValue={formatAxisValue}
               filteredSpecies={filteredSpecies}
-              expressions={expressions}
+              expressions={filteredExpressions}
               visibleSpecies={visibleSpecies}
               highlightSet={highlightSet}
               selection={selection}
@@ -774,6 +785,12 @@ export const ResultsChart: React.FC<ResultsChartProps & {
           </div>
         )}
       </div>
+
+      {undefinedExpressions.length > 0 && (
+        <p role="status" className="px-4 py-2 text-xs text-amber-800 dark:text-amber-300">
+          Undefined values in {undefinedExpressions.join(', ')} appear as gaps in the chart, empty CSV cells and NaN in GDAT.
+        </p>
+      )}
 
       {/* External legend */}
       {useExternalLegend && (

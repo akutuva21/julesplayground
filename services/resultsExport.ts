@@ -503,6 +503,8 @@ export interface SimulationResultsExportInput {
   requestFullSpeciesData?: () => Promise<SimulationResults>;
   currentRows?: Record<string, unknown>[];
   currentHeaders?: string[];
+  /** Numeric time series for views whose CSV uses a different layout. */
+  currentGdat?: Pick<SimulationResults, 'headers' | 'data'>;
   currentFigureSvg?: () => string | null;
   analysisType?: string;
   filenamePrefix?: string;
@@ -648,7 +650,10 @@ export function createSimulationResultsExportDescriptor(
         if (format === 'gdat') {
           return [{
             path: 'data/current-view.gdat',
-            content: gdatFromResults({ headers: currentHeaders, data: currentRows as Record<string, number>[] }),
+            content: gdatFromResults(input.currentGdat ?? {
+              headers: currentHeaders,
+              data: currentRows as Record<string, number>[],
+            }),
             mimeType: MIME_TYPES.gdat,
             description: 'Current-view observable trajectories in BioNetGen GDAT format.',
           }];

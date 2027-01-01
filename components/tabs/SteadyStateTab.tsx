@@ -144,6 +144,13 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
       filenamePrefix: 'steady-state',
       currentRows: finalStateData.data.map(({ name, value }) => ({ observable: name, value })),
       currentHeaders: ['observable', 'value'],
+      currentGdat: {
+        headers: ['time', ...finalStateData.data.map(({ name }) => name)],
+        data: [{
+          time: finalStateData.time,
+          ...Object.fromEntries(finalStateData.data.map(({ name, value }) => [name, value])),
+        }],
+      },
     });
   }, [finalStateData, modelSource, results, simulationOptions]);
 
