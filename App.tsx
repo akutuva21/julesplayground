@@ -9,7 +9,7 @@ import { getVersionHistoryKey } from './services/versionHistoryKey';
 import pinnedBng3Manifest from './src/config/bng3-wasm-manifest.json';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
 import type { CatalogExample } from './services/modelCatalog';
-import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
+import { extractParseErrorDiagnostics, formatParseErrorMessage } from './src/utils/parseErrorMarkers';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramSyntax';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -378,7 +378,8 @@ function App() {
       const { markers: parseMarkers, warnings: parseWarnings } = extractParseErrorDiagnostics(message, source);
       setValidationWarnings(parseWarnings);
       setEditorMarkers(parseMarkers);
-      setStatus({ type: 'error', message: `Parsing failed: ${message}` });
+      const friendlyMessage = formatParseErrorMessage(message, source);
+      setStatus({ type: 'error', message: `Parsing failed: ${friendlyMessage}` });
       return null;
     } finally {
       if (parseAbortRef.current === controller) {

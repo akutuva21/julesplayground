@@ -126,10 +126,12 @@ export const buildVisualizationMolecule = (
   // set a molecule color and derive text color for good contrast
   const color = colorFromName(molecule.name);
   const fg = foregroundForBackground(color);
+  const compartment = molecule.compartment ?? graph.compartment;
 
   return {
     name: molecule.name,
     components,
+    ...(compartment ? { compartment } : {}),
     color,
     // expose a human readable text color so svg/cytoscape can pick readable labels
     textColor: fg,
@@ -352,6 +354,76 @@ export const detectStateChanges = (
         });
       }
     });
+  });
+
+  return changes;
+};
+
+export interface DetectedCompartmentChange {
+  molecule: string;
+  fromCompartment: string;
+  toCompartment: string;
+}
+
+/**
+ * Detect compartment/translocation changes between reactant and product patterns
+ * by matching molecules by name and position.
+ */
+export const detectCompartmentChanges = (
+  reactantGraphs: SpeciesGraph[],
+  productGraphs: SpeciesGraph[]
+): DetectedCompartmentChange[] => {
+  const changes: DetectedCompartmentChange[] = [];
+
+  const reactantMolecules: Array<{ name: string; compartment?: string }> = [];
+  const productMolecules: Array<{ name: string; compartment?: string }> = [];
+
+  reactantGraphs.forEach((graph) => {
+    graph.molecules.forEach((mol) => {
+      reactantMolecules.push({
+        name: mol.name,
+        compartment: mol.compartment ?? graph.compartment,
+      });
+    });
+  });
+
+  productGraphs.forEach((graph) => {
+    graph.molecules.forEach((mol) => {
+      productMolecules.push({
+        name: mol.name,
+        compartment: mol.compartment ?? graph.compartment,
+      });
+    });
+  });
+
+  const productMoleculesByName = new Map<string, number[]>();
+  productMolecules.forEach((prodMol, idx) => {
+    let list = productMoleculesByName.get(prodMol.name);
+    if (!list) {
+      list = [];
+      productMoleculesByName.set(prodMol.name, list);
+    }
+    list.push(idx);
+  });
+
+  const usedCounts = new Map<string, number>();
+  reactantMolecules.forEach((reactantMol) => {
+    const available = productMoleculesByName.get(reactantMol.name);
+    const used = usedCounts.get(reactantMol.name) ?? 0;
+    if (!available || used >= available.length) return;
+
+    const productMol = productMolecules[available[used]];
+    usedCounts.set(reactantMol.name, used + 1);
+
+    const fromComp = reactantMol.compartment ?? '';
+    const toComp = productMol.compartment ?? '';
+    if (fromComp !== toComp && (fromComp || toComp)) {
+      changes.push({
+        molecule: reactantMol.name,
+        fromCompartment: fromComp || 'unspecified',
+        toCompartment: toComp || 'unspecified',
+      });
+    }
   });
 
   return changes;

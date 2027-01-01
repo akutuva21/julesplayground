@@ -10,6 +10,7 @@ import {
   extractBonds,
   parseSpeciesGraphs,
   detectStateChanges,
+  detectCompartmentChanges,
 } from './speciesGraphUtils';
 
 const collectMoleculeCounts = (graphs: SpeciesGraph[]): Map<string, number> => {
@@ -34,6 +35,7 @@ const buildContext = (graphs: SpeciesGraph[]): VisualizationMolecule[] => {
     molecules.forEach((mol) => {
       const signature = [
         mol.name,
+        mol.compartment ? `@${mol.compartment}` : '',
         mol.components
           .map((component) => {
             const state = component.state ? `~${component.state}` : '';
@@ -90,6 +92,16 @@ export const buildCompactRule = (rule: ReactionRule, displayName?: string): Comp
       target: `${change.molecule}.${change.component}`,
       from: change.fromState,
       to: change.toState,
+    });
+  });
+
+  const compartmentChanges = detectCompartmentChanges(reactantGraphs, productGraphs);
+  compartmentChanges.forEach((change) => {
+    operations.push({
+      type: 'translocate',
+      target: change.molecule,
+      from: change.fromCompartment,
+      to: change.toCompartment,
     });
   });
 

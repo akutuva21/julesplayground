@@ -27,10 +27,22 @@ export const MoleculeGlyph: React.FC<MoleculeGlyphProps> = ({ molecule, showBond
   return (
     <div className="flex flex-col items-center">
       <div
-        className="flex w-44 items-center justify-center rounded-t-md px-3 py-1 text-sm font-semibold"
+        className="flex w-44 items-center justify-center gap-1.5 rounded-t-md px-3 py-1 text-sm font-semibold"
         style={{ background: color, color: fg, border: `2px solid ${color}` }}
       >
-        {molecule.name}
+        <span>{molecule.name}</span>
+        {molecule.compartment && (
+          <span
+            title={`Compartment @${molecule.compartment}`}
+            className={`rounded px-1.5 py-0.5 font-mono text-[11px] leading-none ${
+              molecule.compartmentRole === 'transformed'
+                ? 'bg-teal-100 text-teal-950 ring-1 ring-teal-500'
+                : 'bg-black/15 text-current'
+            }`}
+          >
+            @{molecule.compartment}
+          </span>
+        )}
       </div>
       <div className="flex w-44 flex-wrap items-center justify-center gap-1 rounded-b-md border p-2 bg-white dark:bg-slate-900 dark:bg-slate-800">
         {molecule.components.map((component, idx) => (

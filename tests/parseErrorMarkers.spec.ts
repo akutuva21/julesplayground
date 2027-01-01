@@ -7,7 +7,7 @@ import {
   parseBng3StderrDiagnostics,
   type BngHostEmscriptenModule,
 } from '../services/bng3Loader';
-import { extractParseErrorDiagnostics } from '../src/utils/parseErrorMarkers';
+import { extractParseErrorDiagnostics, formatParseErrorMessage } from '../src/utils/parseErrorMarkers';
 
 const SAMPLE_BROKEN_BNGL = [
   'begin model',
@@ -168,5 +168,31 @@ describe('BNG3 parse error diagnostics and Monaco markers', () => {
     expect(markers).toHaveLength(1);
     expect(markers[0].startLineNumber).toBe(3);
     expect(warnings[0].severity).toBe('error');
+  });
+
+  it('explains PyBioNetFit __FREE parameter placeholders in plain English and marks every placeholder line', () => {
+    const code = [
+      'begin model',
+      'begin parameters',
+      '  sigma sigma__FREE',
+      '  k_act k_act__FREE',
+      '  fixed_p 1.5',
+      'end parameters',
+      'end model',
+    ].join('\n');
+    const rawError = "[PARSE_ERROR] (parse) Unknown parameter dependency 'sigma__FREE' referenced by 'sigma'";
+
+    const friendly = formatParseErrorMessage(rawError, code);
+    expect(friendly).toMatch(/2 PyBioNetFit fitting placeholders/i);
+    expect(friendly).toContain('sigma__FREE');
+    expect(friendly).toContain('k_act__FREE');
+    expect(friendly).toMatch(/replace each \*__FREE placeholder/i);
+
+    const { markers, warnings } = extractParseErrorDiagnostics(rawError, code);
+    expect(markers).toHaveLength(2);
+    expect(markers.map((m) => m.startLineNumber)).toEqual([3, 4]);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0].message).toContain('sigma__FREE');
+    expect(warnings[1].message).toContain('k_act__FREE');
   });
 });

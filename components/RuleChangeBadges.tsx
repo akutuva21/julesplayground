@@ -79,6 +79,13 @@ export const renderHumanSummary = (summary: RuleChangeSummary): string => {
     bits.push(`changes states (${states.join('; ')})`);
   }
 
+  if (summary.compartmentChanges && summary.compartmentChanges.length > 0) {
+    const moves = summary.compartmentChanges.map(
+      (c) => `${c.molecule}: @${c.fromCompartment}→@${c.toCompartment}`
+    );
+    bits.push(`translocates (${moves.join('; ')})`);
+  }
+
   if (bits.length === 0) {
     return 'No structural changes detected.';
   }
@@ -94,6 +101,8 @@ const kindLabel = (kind: RuleKind): string => {
       return 'Binding';
     case 'binding_and_state_change':
       return 'Binding + state';
+    case 'translocation':
+      return 'Translocation';
     case 'synthesis':
       return 'Synthesis';
     case 'degradation':
@@ -116,6 +125,8 @@ const kindTooltip = (kind: RuleKind): string => {
       return 'Only bonds are created or broken.';
     case 'binding_and_state_change':
       return 'This rule both changes bonds and internal states.';
+    case 'translocation':
+      return 'Moves molecules between compartments (e.g. @CP → @NU).';
     case 'synthesis':
       return 'Creates molecules from nothing (0 → X).';
     case 'degradation':
@@ -138,6 +149,8 @@ const kindBadgeClass = (kind: RuleKind): string => {
       return 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800';
     case 'binding_and_state_change':
       return 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-800';
+    case 'translocation':
+      return 'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950/60 dark:text-teal-200 dark:border-teal-800';
     case 'synthesis':
     case 'degradation':
       return 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-200 dark:bg-fuchsia-950/60 dark:text-fuchsia-200 dark:border-fuchsia-800';

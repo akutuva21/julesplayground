@@ -2,6 +2,7 @@ export type RuleKind =
   | 'pure_state_change'
   | 'pure_binding'
   | 'binding_and_state_change'
+  | 'translocation'
   | 'association'
   | 'dissociation'
   | 'synthesis'
@@ -33,6 +34,13 @@ export interface StateChange {
   reversibility: Reversibility;
 }
 
+export interface CompartmentChange {
+  molecule: string;
+  fromCompartment: string;
+  toCompartment: string;
+  reversibility: Reversibility;
+}
+
 export interface SynthDegChange {
   molecule: string;
   fullPattern: string;
@@ -46,6 +54,7 @@ export interface RuleChangeSummary {
   reversibility: Reversibility;
   bondChanges: BondChange[];
   stateChanges: StateChange[];
+  compartmentChanges?: CompartmentChange[];
   complexChange: ComplexChangeType;
   synthDegChanges: SynthDegChange[];
 }

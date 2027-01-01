@@ -449,6 +449,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                           </h4>
                           {displayedDiff.changes.filter(c => c.type === 'modified').map((c, i) => (
                             <div key={i} className="text-xs p-1.5 bg-amber-50 dark:bg-amber-900/20 rounded mb-1 font-mono break-all">
+                              <div className="text-amber-800 dark:text-amber-200 font-semibold">~ [{c.section}] {c.name}</div>
                               {c.oldValue && <div className="text-red-600 dark:text-red-400">- {c.oldValue}</div>}
                               {c.newValue && <div className="text-green-600 dark:text-green-400">+ {c.newValue}</div>}
                               {c.detail && (

@@ -115,3 +115,16 @@ it('distinguishes a labeled copy from the initial version and an explicit compar
   fireEvent.click(screen.getByRole('button', { name: /Copy/ }));
   expect(screen.getByText('No semantic differences between these two versions.')).toBeTruthy();
 });
+
+it('displays the modified item section and name above old/new values in semantic diff', () => {
+  const key = getVersionHistoryKey('vh_probe', null);
+  recordModelSnapshot(key, MODEL_V1, 'Base', { force: true });
+  recordModelSnapshot(key, MODEL_V2, 'Updated', { force: true });
+  render(
+    <VersionHistoryTab model={MOCK_MODEL} bnglCode={MODEL_V2} modelName="vh_probe" modelId={null}
+      onCodeChange={vi.fn()} results={null} onSimulate={vi.fn()} isSimulating={false} />
+  );
+  expect(screen.getByText('~ [parameters] kf')).toBeTruthy();
+  expect(screen.getByText('- 0.15')).toBeTruthy();
+  expect(screen.getByText('+ 0.88')).toBeTruthy();
+});

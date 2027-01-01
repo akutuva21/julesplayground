@@ -3,6 +3,7 @@ import {
   extractBonds,
   parseSpeciesGraphs,
   detectStateChanges as detectStateChangesUtil,
+  detectCompartmentChanges as detectCompartmentChangesUtil,
 } from '../visualization/speciesGraphUtils';
 import type { BondInfo } from '../visualization/speciesGraphUtils';
 import {
@@ -11,6 +12,7 @@ import {
   Reversibility,
   BondChange,
   StateChange,
+  CompartmentChange,
   ComplexChangeType,
   SynthDegChange,
 } from './ruleChangeTypes';
@@ -30,9 +32,10 @@ export function classifyRuleChanges(rule: ReactionRule, opts: ClassifierOptions 
 
   const bondChanges = buildBondChanges(reactantGraphs, productGraphs, reversibility);
   const stateChanges = buildStateChanges(reactantGraphs, productGraphs, reversibility);
+  const compartmentChanges = buildCompartmentChanges(reactantGraphs, productGraphs, reversibility);
   const synthDegChanges = detectSynthDeg(rule);
   const complexChange = classifyComplexChange(rule, reversibility);
-  const kind = decideRuleKind(bondChanges, stateChanges, synthDegChanges, complexChange);
+  const kind = decideRuleKind(bondChanges, stateChanges, compartmentChanges, synthDegChanges, complexChange);
 
   return {
     ruleId,
@@ -41,6 +44,7 @@ export function classifyRuleChanges(rule: ReactionRule, opts: ClassifierOptions 
     reversibility,
     bondChanges,
     stateChanges,
+    compartmentChanges,
     complexChange,
     synthDegChanges,
   };
@@ -106,23 +110,42 @@ const buildStateChanges = (
   }));
 };
 
+const buildCompartmentChanges = (
+  reactantGraphs: ReturnType<typeof parseSpeciesGraphs>,
+  productGraphs: ReturnType<typeof parseSpeciesGraphs>,
+  reversibility: Reversibility
+): CompartmentChange[] => {
+  return detectCompartmentChangesUtil(reactantGraphs, productGraphs).map((change) => ({
+    molecule: change.molecule,
+    fromCompartment: change.fromCompartment,
+    toCompartment: change.toCompartment,
+    reversibility,
+  }));
+};
+
+const nonNullPatterns = (patterns: string[]): string[] =>
+  patterns.map((p) => p.trim()).filter((p) => p.length > 0 && p !== '0');
+
 const detectSynthDeg = (rule: ReactionRule): SynthDegChange[] => {
   const changes: SynthDegChange[] = [];
-  if (rule.reactants.length === 0 && rule.products.length > 0) {
-    rule.products.forEach((product) => {
+  const reactants = nonNullPatterns(rule.reactants);
+  const products = nonNullPatterns(rule.products);
+
+  if (reactants.length === 0 && products.length > 0) {
+    products.forEach((product) => {
       changes.push({
         molecule: product,
-        fullPattern: patternToString(rule.products),
+        fullPattern: patternToString(products),
         change: 'synthesized',
       });
     });
   }
 
-  if (rule.products.length === 0 && rule.reactants.length > 0) {
-    rule.reactants.forEach((reactant) => {
+  if (products.length === 0 && reactants.length > 0) {
+    reactants.forEach((reactant) => {
       changes.push({
         molecule: reactant,
-        fullPattern: patternToString(rule.reactants),
+        fullPattern: patternToString(reactants),
         change: 'degraded',
       });
     });
@@ -132,8 +155,15 @@ const detectSynthDeg = (rule: ReactionRule): SynthDegChange[] => {
 };
 
 const classifyComplexChange = (rule: ReactionRule, reversibility: Reversibility): ComplexChangeType => {
-  const lhs = rule.reactants.length;
-  const rhs = rule.products.length;
+  const lhs = nonNullPatterns(rule.reactants).length;
+  const rhs = nonNullPatterns(rule.products).length;
+
+  // Synthesis (0 -> X) and degradation (X -> 0) create or remove molecules rather than
+  // associating or dissociating existing complexes.
+  if (lhs === 0 || rhs === 0) {
+    return 'no_change_complex';
+  }
+
   if (lhs === rhs) {
     return lhs <= 1 ? 'no_change_complex' : 'no_change_separate';
   }
@@ -152,23 +182,26 @@ const classifyComplexChange = (rule: ReactionRule, reversibility: Reversibility)
 const decideRuleKind = (
   bondChanges: BondChange[],
   stateChanges: StateChange[],
+  compartmentChanges: CompartmentChange[],
   synthDeg: SynthDegChange[],
   complexChange: ComplexChangeType
 ): RuleKind => {
   const hasBond = bondChanges.length > 0;
   const hasState = stateChanges.length > 0;
+  const hasCompartment = compartmentChanges.length > 0;
   const hasSynth = synthDeg.some((ch) => ch.change === 'synthesized');
   const hasDeg = synthDeg.some((ch) => ch.change === 'degraded');
 
-  if (hasSynth && !hasDeg && !hasBond && !hasState) return 'synthesis';
-  if (hasDeg && !hasSynth && !hasBond && !hasState) return 'degradation';
+  if (hasSynth && !hasDeg && !hasBond && !hasState && !hasCompartment) return 'synthesis';
+  if (hasDeg && !hasSynth && !hasBond && !hasState && !hasCompartment) return 'degradation';
 
   if (complexChange === 'assoc_nonrev' || complexChange === 'assoc_rev') return 'association';
   if (complexChange === 'dissoc_nonrev' || complexChange === 'dissoc_rev') return 'dissociation';
 
-  if (!hasBond && hasState && !hasSynth && !hasDeg) return 'pure_state_change';
-  if (hasBond && !hasState && !hasSynth && !hasDeg) return 'pure_binding';
-  if (hasBond && hasState && !hasSynth && !hasDeg) return 'binding_and_state_change';
+  if (!hasBond && !hasState && !hasSynth && !hasDeg && hasCompartment) return 'translocation';
+  if (!hasBond && hasState && !hasSynth && !hasDeg && !hasCompartment) return 'pure_state_change';
+  if (hasBond && !hasState && !hasSynth && !hasDeg && !hasCompartment) return 'pure_binding';
+  if (hasBond && hasState && !hasSynth && !hasDeg && !hasCompartment) return 'binding_and_state_change';
   return 'mixed';
 };
 
