@@ -618,3 +618,45 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.8s`)
 - `npm run build:quick && npm run build:verify`: PASS (`118` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-30` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2027-01-01
+
+- **Branch / Base**: `perf-ux/daily-opt-2027-01-01` stacked on `perf-ux/daily-opt-2026-12-31` (`d08aece4`, PR `#1252`)
+- **Deduplication**: Avoided all files modified by open non-stack PRs `#1257`, `#1253`, `#1251`–`#1248`, `#1246`–`#1244`, `#1242`, `#1237`–`#1236`, `#1234`–`#1232`, `#1226`–`#1224`, and `#1222` (including `App.tsx`, `components/{BioModelsSearch,EditorPanel,ExampleGalleryModal,ExpressionInputPanel,InfluenceGraphViewer,ParameterPanel,ResultsChart,SemanticSearchInput,ShareModal,SimulationControls,VisualizationPanel,VisualizationPanelSecondaryTabs}.tsx`, all open-PR-modified `components/tabs/*`, `components/workspace/FileNavigator.tsx`, `services/{bng3Loader,bnglService,bnglWorker,parseBNGL,resultsExport}.ts`, `services/historical/ModelVersionTracker.ts`, `services/visualization/*`, `services/workspace/*`, and `types/engine.ts`).
+
+### Tab Chunk Splitting & Historical Barrel Decoupling (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-31`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Live Chromium JS transferred opening `What-If Compare` (cold, before first sim, 5-round median) | 456,923 B (13 chunks incl. `TimeSeriesChart`, `CartesianChart`, `resultsExport`) | 30,564 B (2 chunks: `VisualizationPanelSecondaryTabs`, `ComparisonPanel`) | **-426,359 B (-93.3%, -11 HTTP chunks)** |
+| Live Chromium JS transferred opening `What-If Compare` (post-sim, Recharts cached, 5-round median) | 81,098 B | 30,564 B | **-50,534 B (-62.3%)** |
+| `ComparisonPanel-*.js` chunk (raw / gzip, Vite build) | 7.95 kB / 2.98 kB | 6.06 kB / 2.45 kB | **-1.89 kB (-23.8% raw) / -0.53 kB (-17.8% gzip)** |
+| Live Chromium JS transferred opening `Version History` (5-round median) | 14,156 B | 12,394 B | **-1,762 B (-12.4%)** |
+| `VersionHistoryTab-*.js` chunk (raw / gzip, Vite build) | 14.15 kB / 4.78 kB | 12.39 kB / 4.01 kB | **-1.76 kB (-12.4% raw) / -0.77 kB (-16.1% gzip)** |
+| Cold-load `DOMContentLoaded` / interactive (5-round interleaved median) | 39.17 ms / 74.01 ms | 40.05 ms / 74.03 ms | **+0.88 ms / +0.02 ms (parity)** |
+
+#### Changes
+1. **Lazy-load `ComparisonResultsView` (Recharts `TimeSeriesChart` + `resultsExport`) out of `ComparisonPanel` (`components/ComparisonPanel.tsx`, `components/ComparisonResultsView.tsx`)**:
+   - Split the post-run chart, legend bar, and `ResultsExportControl` descriptor builder into `React.lazy` `ComparisonResultsView` (`3.75 kB` raw / `1.63 kB` gzip), deferring `TimeSeriesChart`, Recharts (`CartesianChart`/`Line`/`Scatter`/`ReferenceArea`/`Symbols`), `resultsExport` (`21.15 kB`), and `download` (`1.39 kB`) until a comparison actually runs.
+   - Memoized `differenceArtifact` independently of `visibleObservables`, replaced per-row `Object.fromEntries` loops with direct object allocation, stabilized `handleToggleObservable` / `handleIsolateObservable` via `useCallback`, and upgraded error/empty-state contrast (`role="alert"`, `text-red-700 dark:text-red-300`, `text-slate-600 dark:text-slate-300`).
+2. **Decouple `VersionHistoryTab`, `versionHistoryStore`, and `FigureCompositor` from the `services/historical` barrel and lazy-load `BehavioralBisection` (`components/tabs/VersionHistoryTab.tsx`, `services/versionHistoryStore.ts`, `src/services/figure/FigureCompositor.ts`)**:
+   - Dynamically imported `services/historical/BehavioralBisection` (`2.36 kB` raw / `1.09 kB` gzip) inside `handleBisect` (only invoked when clicking `Find Causing Edit` with >=3 versions), switched direct imports to `ModelVersionTracker` and `services/bngl/xmlUtils`, removed the empty `historical-*.js` chunk, and replaced `any` state/catch annotations with strict `BisectionResult | null` and `unknown`.
+
+### Playwright UX, Keyboard & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` interactive views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[serious] color-contrast` across 5 Monaco `bngl-light` syntax tokens (`string.state` `#DAA520` `2.24:1`, `keyword.modifier` `#FF8C00` `2.33:1`, `operator.arrow` `#FF4500` `3.44:1`, `variable.compartment` `#9370DB` `3.76:1`, `type.molecule` `#2E8B57` `4.25:1`) | up to 16 axe violations per model | **0** | Darkened `bngl-light` tokens to `>= 5.02:1` on `#FFFFFF` (`>= 4.58:1` on highlighted lines) and raised `bngl-dark` tokens to `>= 6.45:1` on `#0F172A` (`>= 5.29:1` on `#1E293B`) in `src/utils/monacoBnglSetup.ts`. |
+| `[serious] color-contrast` in `VersionHistoryTab` semantic diff cards (`text-green-600` on `bg-green-50` `3.07:1`, `text-red-600` `4.36:1`, `text-amber-600` `3.06:1`, missing dark class on bisection count) & missing `type="button"` / `aria-current` on timeline buttons | 6 axe violations per diff view | **0** | Upgraded diff foregrounds to `text-green-800`/`text-red-800`/`text-amber-800` (`dark:*-300`), raised muted captions to `text-slate-600 dark:text-slate-300`, and added `type="button"` + `aria-current` on timeline buttons (`components/tabs/VersionHistoryTab.tsx`). |
+| Missing WAI-ARIA roving `tabIndex`, hardcoded colliding `id="tab-0"`/`tabpanel-0`, and duplicate `<nav aria-label="Tabs" role="tablist">` landmark in shared `Tabs` primitive | `Tab` stopped on inactive tabs (`Rule Cartoons` → `Compact Rules`); duplicate `<nav>` landmark | **Fixed (`tabIndex` 0/-1, `useId()` IDs, `<div role="tablist">`)** | Added `useId()` prefix, roving `tabIndex={isActive ? 0 : -1}`, `<div role="tablist" aria-label={ariaLabel}>`, and raised inactive tab contrast to `text-slate-600 dark:text-slate-300` in `components/ui/Tabs.tsx`. |
+| Post-fix live Playwright + axe + keyboard matrix (`light` & `dark` × `1440x900` & `1280x720`) | 22+ axe violations + broken Tab roving focus | **4/4 PASS (0 axe violations / 0 console or page errors / 0 overflow)** | Verified live across multi-token Monaco BNGL models, `VersionHistoryTab` semantic diffs, `ComparisonPanel` post-run + export, and `CartoonTab` keyboard navigation. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 8 modified/created `.ts`/`.tsx` files: PASS (0 errors, 0 warnings)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 120`, `types: 144 -> 143`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`137/137` files, `1198/1198` tests, including `tests/ui/PerfUx20270101.spec.tsx`, `tests/ui/ComparisonPanel.spec.tsx`, `tests/ui/ScanResults.spec.tsx`, and `tests/ui/VersionHistoryRestore.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
+- `npm run build:quick && npm run build:verify`: PASS (`119` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-31` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
