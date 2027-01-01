@@ -11,7 +11,7 @@ import {
   serializeDAG,
   type ModelVersion,
   type VersionDAG,
-} from './historical';
+} from './historical/ModelVersionTracker';
 
 const STORAGE_PREFIX = 'bngplayground:vh:v1:';
 const INDEX_KEY = `${STORAGE_PREFIX}__index__`;

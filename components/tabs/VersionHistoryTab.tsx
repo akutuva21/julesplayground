@@ -4,11 +4,9 @@ import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { InfoIcon } from '../icons/InfoIcon';
-import type { ModelVersion, SemanticDiff, VersionDAG } from '../../services/historical';
-import {
-  bisectBehavior,
-  computeSemanticDiff,
-} from '../../services/historical';
+import type { ModelVersion, SemanticDiff, VersionDAG } from '../../services/historical/ModelVersionTracker';
+import { computeSemanticDiff } from '../../services/historical/ModelVersionTracker';
+import type { BisectionResult } from '../../services/historical/BehavioralBisection';
 import { bnglService } from '../../services/bnglService';
 import {
   clearModelVersionDAG,
@@ -46,7 +44,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [bisectionObservable, setBisectionObservable] = useState<string>('');
   const [bisectionThreshold, setBisectionThreshold] = useState<number>(0);
-  const [bisectionResult, setBisectionResult] = useState<any>(null);
+  const [bisectionResult, setBisectionResult] = useState<BisectionResult | null>(null);
   const [isBisecting, setIsBisecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prevModelKey, setPrevModelKey] = useState<string>(modelKey);
@@ -128,8 +126,8 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
           ? `Saved "${result.head.label || 'Snapshot'}"`
           : 'No code changes since HEAD — enter a custom label to force a checkpoint.'
       );
-    } catch (err: any) {
-      setError(err.message || 'Failed to save version');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save version');
     }
   }, [modelKey, bnglCode, versionLabel]);
 
@@ -205,10 +203,11 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
           { description: 'Version bisection simulate' },
         );
       };
+      const { bisectBehavior } = await import('../../services/historical/BehavioralBisection');
       const result = await bisectBehavior(dag, property, simulatorFn);
       setBisectionResult(result);
-    } catch (err: any) {
-      setError(err.message || 'Bisection failed');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Bisection failed');
     } finally {
       setIsBisecting(false);
     }
