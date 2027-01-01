@@ -7,6 +7,7 @@ const operationStyles: Record<RuleOperation['type'], string> = {
   bind: 'bg-emerald-500 text-white',
   unbind: 'bg-rose-500 text-white',
   state_change: 'bg-sky-500 text-white',
+  translocate: 'bg-teal-600 text-white',
   add_molecule: 'bg-violet-500 text-white',
   remove_molecule: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-100',
 };
@@ -15,6 +16,7 @@ const operationLabel: Record<RuleOperation['type'], string> = {
   bind: 'Bind',
   unbind: 'Unbind',
   state_change: 'State',
+  translocate: 'Translocate',
   add_molecule: 'Add',
   remove_molecule: 'Remove',
 };
@@ -23,6 +25,7 @@ const operationIcon: Record<RuleOperation['type'], string> = {
   bind: '🔗',
   unbind: '✂️',
   state_change: '🌀',
+  translocate: '⇄',
   add_molecule: '+',
   remove_molecule: '-',
 };
@@ -35,6 +38,8 @@ const describeOperation = (operation: RuleOperation): string => {
       return `Breaks bond ${operation.target}${operation.bondLabel ? ` (${operation.bondLabel})` : ''}`;
     case 'state_change':
       return `Changes ${operation.target} from ${operation.from ?? 'unspecified'} to ${operation.to ?? 'unspecified'}`;
+    case 'translocate':
+      return `Moves ${operation.target} from @${operation.from ?? 'unspecified'} to @${operation.to ?? 'unspecified'}`;
     case 'add_molecule':
       return `Synthesizes ${operation.target}`;
     case 'remove_molecule':
@@ -105,8 +110,8 @@ export const CompactRuleVisualization = React.memo<CompactRuleVisualizationProps
           <p className="text-[11px] leading-4 text-slate-600 dark:text-slate-300">{renderHumanSummary(classification)}</p>
         </div>
       )}
-      {rule.context.length && rule.comment && (
-        <div className="mb-2 text-xs italic text-slate-500 dark:text-slate-300">{(rule as any).comment}</div>
+      {rule.comment && (
+        <div className="mb-2 text-xs italic text-slate-500 dark:text-slate-300">{rule.comment}</div>
       )}
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         <div>
@@ -120,7 +125,14 @@ export const CompactRuleVisualization = React.memo<CompactRuleVisualizationProps
                   key={`${molecule.name}-${idx}`}
                   className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                 >
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">{molecule.name}</span>
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    {molecule.name}
+                    {molecule.compartment && (
+                      <span className="ml-1 font-mono text-[11px] font-normal text-teal-700 dark:text-teal-300">
+                        @{molecule.compartment}
+                      </span>
+                    )}
+                  </span>
                   {molecule.components.length > 0 && (
                     <span className="ml-2 text-slate-600 dark:text-slate-300">
                       {molecule.components.map((component, compIdx) => (

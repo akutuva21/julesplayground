@@ -112,32 +112,64 @@ describe('classifyRuleChanges', () => {
     );
   });
 
-  it('should correctly classify a synthesis rule', () => {
-    const rule = createRule([], ['A()']);
-    const result = classifyRuleChanges(rule);
+  it('should correctly classify a synthesis rule without mislabeling it as dissociation', () => {
+    for (const reactants of [[], ['0']]) {
+      const rule = createRule(reactants, ['A()']);
+      const result = classifyRuleChanges(rule);
 
-    expect(result.kind).toBe('synthesis');
-    expect(result.synthDegChanges).toHaveLength(1);
-    expect(result.synthDegChanges[0]).toEqual(
-      expect.objectContaining({
-        molecule: 'A()',
-        change: 'synthesized',
-      })
-    );
+      expect(result.kind).toBe('synthesis');
+      expect(result.complexChange).toBe('no_change_complex');
+      expect(result.synthDegChanges).toHaveLength(1);
+      expect(result.synthDegChanges[0]).toEqual(
+        expect.objectContaining({
+          molecule: 'A()',
+          change: 'synthesized',
+        })
+      );
+    }
   });
 
-  it('should correctly classify a degradation rule', () => {
-    const rule = createRule(['A()'], []);
-    const result = classifyRuleChanges(rule);
+  it('should correctly classify a degradation rule without mislabeling it as association', () => {
+    for (const products of [[], ['0']]) {
+      const rule = createRule(['A()'], products);
+      const result = classifyRuleChanges(rule);
 
-    expect(result.kind).toBe('degradation');
-    expect(result.synthDegChanges).toHaveLength(1);
-    expect(result.synthDegChanges[0]).toEqual(
+      expect(result.kind).toBe('degradation');
+      expect(result.complexChange).toBe('no_change_complex');
+      expect(result.synthDegChanges).toHaveLength(1);
+      expect(result.synthDegChanges[0]).toEqual(
+        expect.objectContaining({
+          molecule: 'A()',
+          change: 'degraded',
+        })
+      );
+    }
+  });
+
+  it('should classify compartment translocation rules (suffix and prefix syntax)', () => {
+    const suffixRule = createRule(['TF()@CP'], ['TF()@NU'], false, 'ImportTF');
+    const suffixResult = classifyRuleChanges(suffixRule);
+    expect(suffixResult.kind).toBe('translocation');
+    expect(suffixResult.compartmentChanges).toEqual([
       expect.objectContaining({
-        molecule: 'A()',
-        change: 'degraded',
-      })
-    );
+        molecule: 'TF',
+        fromCompartment: 'CP',
+        toCompartment: 'NU',
+        reversibility: 'irreversible',
+      }),
+    ]);
+
+    const prefixRule = createRule(['@CP:TF()'], ['@NU:TF()'], true, 'ShuttleTF');
+    const prefixResult = classifyRuleChanges(prefixRule);
+    expect(prefixResult.kind).toBe('translocation');
+    expect(prefixResult.compartmentChanges).toEqual([
+      expect.objectContaining({
+        molecule: 'TF',
+        fromCompartment: 'CP',
+        toCompartment: 'NU',
+        reversibility: 'reversible',
+      }),
+    ]);
   });
 
   it('should accurately reflect reversibility', () => {

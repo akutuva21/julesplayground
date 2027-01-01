@@ -4,6 +4,51 @@ const BULLET_LINE_RE = /^(?:[•*-]\s*)?Line\s+(\d+)(?::(\d+))?:\s*(.+)$/i;
 const ANTLR_LINE_RE = /^line\s+(\d+):(\d+)\s+(.+)$/i;
 const INLINE_LINE_RE = /\bline\s+(\d+)(?::(\d+))?(?:\s*[:,-]\s*|\s+)(.+)$/i;
 const QUOTED_TOKEN_RE = /['"`]([A-Za-z_][A-Za-z0-9_]*?)['"`]/g;
+const FREE_PARAM_TOKEN_RE = /\b([A-Za-z_][A-Za-z0-9_]*__FREE)\b/g;
+
+interface FreeParameterOccurrence {
+  name: string;
+  line: number;
+}
+
+function findFreeParameterPlaceholders(code: string): FreeParameterOccurrence[] {
+  const occurrences: FreeParameterOccurrence[] = [];
+  const lines = code.split(/\r?\n/);
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const codePart = lines[idx].split('#')[0] ?? '';
+    if (!codePart.includes('__FREE')) continue;
+    for (const match of codePart.matchAll(FREE_PARAM_TOKEN_RE)) {
+      occurrences.push({ name: match[1], line: idx + 1 });
+    }
+  }
+  return occurrences;
+}
+
+/**
+ * Enrich cryptic parser errors with plain-English recovery guidance for beginners.
+ */
+export function formatParseErrorMessage(rawMessage: string, code: string): string {
+  const trimmed = rawMessage.trim();
+  if (!trimmed) return rawMessage;
+
+  const freeInError = Array.from(trimmed.matchAll(FREE_PARAM_TOKEN_RE), (m) => m[1]);
+  if (freeInError.length > 0) {
+    const codeFree = findFreeParameterPlaceholders(code);
+    const uniqueNames = Array.from(new Set(codeFree.length > 0 ? codeFree.map((f) => f.name) : freeInError));
+    const sample = uniqueNames.slice(0, 3).join(', ');
+    const more = uniqueNames.length > 3 ? `, +${uniqueNames.length - 3} more` : '';
+    const countLabel = uniqueNames.length === 1
+      ? `1 PyBioNetFit fitting placeholder (${sample})`
+      : `${uniqueNames.length} PyBioNetFit fitting placeholders (e.g. ${sample}${more})`;
+    return (
+      `This model uses ${countLabel} with no numeric value assigned yet. ` +
+      `Replace each *__FREE placeholder in "begin parameters" with a number (for example, 1.0) and click Parse or Run again. ` +
+      `(${trimmed})`
+    );
+  }
+
+  return trimmed;
+}
 
 interface ParsedDiagnostic {
   line: number;
@@ -115,8 +160,20 @@ export function extractParseErrorDiagnostics(
   }
 
   if (diagnostics.length === 0) {
-    const fallbackLine = findFallbackLine(trimmedMessage, codeLines);
-    pushDiagnostic(fallbackLine, undefined, trimmedMessage);
+    const freeInError = Array.from(trimmedMessage.matchAll(FREE_PARAM_TOKEN_RE), (m) => m[1]);
+    const freeOccurrences = freeInError.length > 0 ? findFreeParameterPlaceholders(code) : [];
+    if (freeOccurrences.length > 0) {
+      for (const occ of freeOccurrences.slice(0, 20)) {
+        pushDiagnostic(
+          occ.line,
+          undefined,
+          `PyBioNetFit fitting placeholder "${occ.name}" has no numeric value yet. Replace it with a number (e.g. 1.0) to parse and simulate.`,
+        );
+      }
+    } else {
+      const fallbackLine = findFallbackLine(trimmedMessage, codeLines);
+      pushDiagnostic(fallbackLine, undefined, trimmedMessage);
+    }
   }
 
   const markers = diagnostics.map((diag) => buildMarker(codeLines, diag));

@@ -118,3 +118,26 @@ it('rejects fluxes that cannot be matched to the expanded reactions', async () =
   expect((await screen.findByRole('alert')).textContent).toContain('Reaction count differs');
   expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
 });
+
+it('includes generated complex species in Focus Species and formats synthesis/degradation empty sides as 0', async () => {
+  const descriptor = await showFlux([
+    reaction('Bind', ['A()', 'B()'], ['A(b!1).B(b!1)']),
+    reaction('Syn', [], ['A()']),
+    reaction('Deg', ['A()'], []),
+  ]);
+
+  // Generated complex A(b!1).B(b!1) and partner B() must be selectable even though only A() is in model.species
+  const focusSelect = screen.getByLabelText(/Focus Species/) as HTMLSelectElement;
+  const optionValues = Array.from(focusSelect.options).map((o) => o.value);
+  expect(optionValues).toContain('A(b!1).B(b!1)');
+  expect(optionValues).toContain('B()');
+
+  fireEvent.change(focusSelect, { target: { value: 'A(b!1).B(b!1)' } });
+  expect(screen.getByText('0 → A()')).toBeTruthy();
+  expect(screen.getByText('A() → 0')).toBeTruthy();
+
+  const rows = await currentCsv(descriptor());
+  expect(rows.some((r) => r.startsWith('Syn,0,A()'))).toBe(true);
+  expect(rows.some((r) => r.startsWith('Deg,A(),0'))).toBe(true);
+  expect(rows.find((r) => r.startsWith('Bind,'))?.endsWith(',production')).toBe(true);
+});

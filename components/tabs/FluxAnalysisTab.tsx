@@ -21,6 +21,7 @@ interface FluxAnalysisTabProps {
 }
 
 interface FluxData {
+  reactionIndex: number;
   reactionName: string;
   rate: string;
   rateConstant: number;
@@ -29,6 +30,9 @@ interface FluxData {
   flux: number;
   direction: 'production' | 'consumption' | 'neutral';
 }
+
+const formatReactionSide = (species: string[]): string =>
+  species.length > 0 ? species.join(' + ') : '0';
 
 export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results, modelSource }) => {
   const [selectedTimeIndex, setSelectedTimeIndex] = useState(() => Math.max(0, (results?.data.length ?? 1) - 1));
@@ -144,9 +148,23 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
   }, [results]);
 
   const speciesNames = useMemo(() => {
-    if (!model) return [];
-    return model.species.map((s) => s.name);
-  }, [model]);
+    const names = new Set<string>();
+    if (model) {
+      for (const s of model.species) {
+        if (s.name && s.name !== '0') names.add(s.name);
+      }
+    }
+    const rxns = fetchedReactions ?? results?.expandedReactions ?? [];
+    for (const rxn of rxns) {
+      for (const r of rxn.reactants ?? []) {
+        if (r && r !== '0') names.add(r);
+      }
+      for (const p of rxn.products ?? []) {
+        if (p && p !== '0') names.add(p);
+      }
+    }
+    return Array.from(names);
+  }, [fetchedReactions, model, results?.expandedReactions]);
 
   const fluxData = useMemo<FluxData[]>(() => {
     if (!bng3IntegratedFlux || !fetchedReactions) return [];
@@ -164,6 +182,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
           else if (net > 0) direction = 'production';
         }
         return {
+          reactionIndex: index,
           reactionName: rxn?.name ?? `R${index + 1}`,
           rate: rxn?.rate ?? '',
           rateConstant: rxn?.rateConstant ?? 0,
@@ -185,7 +204,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
       name: f.reactionName,
       flux: f.flux,
       direction: f.direction,
-      tooltip: `${f.reactants.join(' + ')} → ${f.products.join(' + ')}`,
+      tooltip: `${formatReactionSide(f.reactants)} → ${formatReactionSide(f.products)}`,
     }));
   }, [topFluxes]);
 
@@ -194,8 +213,8 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     const currentTimeIndex = Math.min(selectedTimeIndex, Math.max(0, results.data.length - 1));
     const rows = (values: FluxData[]) => values.map((flux) => ({
       reaction: flux.reactionName,
-      reactants: flux.reactants.join(' + '),
-      products: flux.products.join(' + '),
+      reactants: formatReactionSide(flux.reactants),
+      products: formatReactionSide(flux.products),
       rate_constant: flux.rateConstant,
       rate: flux.rate,
       flux: flux.flux,
@@ -440,12 +459,12 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
               <tbody>
                 {topFluxes.map((f, i) => (
                   <tr
-                    key={f.reactionName}
+                    key={`${f.reactionName}-${f.reactionIndex}`}
                     className={`border-b border-slate-100 dark:border-slate-800 ${i % 2 === 0 ? 'bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50' : ''}`}
                   >
                     <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">{f.reactionName}</td>
                     <td className="py-2 px-3 text-slate-600 dark:text-slate-400">
-                      {f.reactants.join(' + ')} → {f.products.join(' + ')}
+                      {formatReactionSide(f.reactants)} → {formatReactionSide(f.products)}
                     </td>
                     <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
                       {f.rateConstant.toExponential(2)}

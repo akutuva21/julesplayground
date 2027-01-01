@@ -26,7 +26,13 @@ const ComplexVisualizer: React.FC<ComplexVisualizerProps> = ({ complex, showBond
     {complex.map((molecule, index) => (
       <React.Fragment key={`${molecule.name}-${index}`}>
         {(() => {
-          const moleculeRole = molecule.components.every((c) => c.role === 'context') ? 'context' : 'transformed';
+          const moleculeRole =
+            molecule.role ??
+            (molecule.compartmentRole === 'transformed' || molecule.compartmentRole === 'created'
+              ? 'transformed'
+              : molecule.components.length > 0 && molecule.components.every((c) => c.role === 'context')
+                ? 'context'
+                : 'transformed');
           return (
             <div className={`${roleClasses[moleculeRole]}`}>
               <MoleculeGlyph molecule={molecule} showBondLabels={showBondLabels} />
@@ -36,6 +42,21 @@ const ComplexVisualizer: React.FC<ComplexVisualizerProps> = ({ complex, showBond
         {index < complex.length - 1 && <span role="img" aria-label="molecules in the same complex" title="Molecules joined by a dot are part of one complex" className="text-2xl font-bold text-slate-600 dark:text-slate-300">•</span>}
       </React.Fragment>
     ))}
+  </div>
+);
+
+const EmptySpeciesBadge: React.FC<{ side: 'reactants' | 'products' }> = ({ side }) => (
+  <div
+    className="flex h-12 min-w-[3.5rem] flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-white/80 px-3 py-1 text-slate-500 dark:border-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
+    title={
+      side === 'reactants'
+        ? 'Empty set (0) — molecules are synthesized from nothing'
+        : 'Empty set (0) — molecules are degraded to nothing'
+    }
+    aria-label={side === 'reactants' ? 'Nothing (0), synthesis source' : 'Nothing (0), degradation sink'}
+  >
+    <span className="font-mono text-lg font-semibold leading-none">∅</span>
+    <span className="mt-0.5 text-[10px] leading-none">0</span>
   </div>
 );
 
@@ -49,6 +70,8 @@ const cloneMolecule = (
   defaultRole: VisualizationComponentRole
 ): VisualizationMolecule => ({
   ...molecule,
+  role: molecule.role ?? defaultRole,
+  compartmentRole: molecule.compartment ? (molecule.compartmentRole ?? defaultRole) : undefined,
   components: molecule.components.map((component) => ({
     ...component,
     role: component.role ?? defaultRole,
@@ -81,6 +104,10 @@ export const annotateRule = (rule: VisualizationRule): AnnotatedVisualization =>
       const productMatchIdx = candidates && candidates.length > 0 ? candidates.shift()! : -1;
 
       if (productMatchIdx === -1) {
+        annotatedReactant.role = 'transformed';
+        if (annotatedReactant.compartment) {
+          annotatedReactant.compartmentRole = 'transformed';
+        }
         annotatedReactant.components = annotatedReactant.components.map((component) => ({
           ...component,
           role: 'transformed',
@@ -89,6 +116,15 @@ export const annotateRule = (rule: VisualizationRule): AnnotatedVisualization =>
       }
 
       const annotatedProduct = productComplex[productMatchIdx];
+      const compartmentChanged =
+        (annotatedReactant.compartment ?? '') !== (annotatedProduct.compartment ?? '');
+      if (annotatedReactant.compartment) {
+        annotatedReactant.compartmentRole = compartmentChanged ? 'transformed' : 'context';
+      }
+      if (annotatedProduct.compartment) {
+        annotatedProduct.compartmentRole = compartmentChanged ? 'transformed' : 'context';
+      }
+
       const productComponentsByName = new Map<string, number[]>();
       annotatedProduct.components.forEach((candidate, idx) => {
         let arr = productComponentsByName.get(candidate.name);
@@ -131,6 +167,11 @@ export const annotateRule = (rule: VisualizationRule): AnnotatedVisualization =>
         }
         return { ...component, role: component.role ?? 'context' };
       });
+
+      const reactantCompChanged = annotatedReactant.components.some((c) => c.role !== 'context');
+      const productCompChanged = annotatedProduct.components.some((c) => c.role !== 'context');
+      annotatedReactant.role = compartmentChanged || reactantCompChanged ? 'transformed' : 'context';
+      annotatedProduct.role = compartmentChanged || productCompChanged ? 'transformed' : 'context';
     });
   });
 
@@ -197,14 +238,18 @@ export const RuleCartoon = React.memo<RuleCartoonProps>(({
       )}
       <div className="flex flex-wrap items-center justify-center gap-6">
         <div className="flex flex-wrap items-center gap-3">
-          {annotated.reactants.map((complex, index) => (
-            <React.Fragment key={`reactant-${index}`}>
-              <ComplexVisualizer complex={complex} showBondLabels={showBondLabels} />
-              {index < annotated.reactants.length - 1 && (
-                <span className="text-2xl font-light text-slate-400">+</span>
-              )}
-            </React.Fragment>
-          ))}
+          {annotated.reactants.length === 0 ? (
+            <EmptySpeciesBadge side="reactants" />
+          ) : (
+            annotated.reactants.map((complex, index) => (
+              <React.Fragment key={`reactant-${index}`}>
+                <ComplexVisualizer complex={complex} showBondLabels={showBondLabels} />
+                {index < annotated.reactants.length - 1 && (
+                  <span className="text-2xl font-light text-slate-400">+</span>
+                )}
+              </React.Fragment>
+            ))
+          )}
         </div>
 
         <div className="flex flex-col items-center gap-1 text-slate-500 dark:text-slate-300">
@@ -235,14 +280,18 @@ export const RuleCartoon = React.memo<RuleCartoonProps>(({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {annotated.products.map((complex, index) => (
-            <React.Fragment key={`product-${index}`}>
-              <ComplexVisualizer complex={complex} showBondLabels={showBondLabels} />
-              {index < annotated.products.length - 1 && (
-                <span className="text-2xl font-light text-slate-400">+</span>
-              )}
-            </React.Fragment>
-          ))}
+          {annotated.products.length === 0 ? (
+            <EmptySpeciesBadge side="products" />
+          ) : (
+            annotated.products.map((complex, index) => (
+              <React.Fragment key={`product-${index}`}>
+                <ComplexVisualizer complex={complex} showBondLabels={showBondLabels} />
+                {index < annotated.products.length - 1 && (
+                  <span className="text-2xl font-light text-slate-400">+</span>
+                )}
+              </React.Fragment>
+            ))
+          )}
         </div>
       </div>
     </button>

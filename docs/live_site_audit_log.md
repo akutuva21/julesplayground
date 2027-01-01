@@ -524,3 +524,48 @@ Audited [GitHub Pages](https://ruleworld.github.io/bngplayground/) in Chromium a
 ### Verification
 
 The three new Vitest cases failed on the base and passed after the fixes. Type-check, changed-file ESLint, dead-code and suppression gates, fast (1,212 tests), full safe (946 tests), quick build, dist verification, Chromium BNG3 smoke and the new PK/PD Playwright regression passed. The latter uses `URL` to target a running preview. Full lint reported the same 161 errors and 542 warnings on a clean archive of #1249 and this tree. The standalone Knip inventory still lists existing debt. No budgets changed.
+
+---
+
+## 2027-01-01 — Rule Cartoons (synth/deg & compartments), Flux Analysis, Version History diffs & `__FREE` parse hints
+
+- **Live target:** `https://ruleworld.github.io/bngplayground/` (Chromium headless, `1280×800` normal and Explorer-open cramped layout).
+- **Stacked base:** `origin/fix/live-audit-2026-12-31` (`01273aaa`, PR `#1253`), deduplicated against 36 open PRs (`#1215`–`#1259`).
+- **Random models tested from live gallery (plus default `AB`, synthetic synthesis/degradation/compartment rules, and blank/broken editor inputs):**
+  1. `ABC` (*Tutorials*) — parsed, simulated, and verified downloads (`current-view.csv` 202 lines + `manifest.json`, `ABC.bngl`, `ABC.sbml`, `ABC.net`, `ABC.ode`, `ABC.sedml`, `ABC.omex`).
+  2. `Contact Inhibition Hippo Yap` (*Example Models*) — simulated, exported `model_analysis.ipynb` (nbformat 4.5, 20 cells, 114.5 kB); noted live-only `Invalid molecule name: "0"` ErrorBoundary on Rule Cartoons (already fixed on stacked base by `#1237`).
+  3. `Compartment Nuclear Transport` (*Feature Demos & NFsim*) — compartmental ODE; exposed dropped `@CP`/`@NU` compartments and false `"No structural changes detected"` / `"No net change detected"` in Rule Cartoons & Compact Rules.
+  4. `Miller 2025` (*Published Models*) — PyBioNetFit fitting template; exposed opaque `[PARSE_ERROR] Unknown parameter dependency 'sigma__FREE' referenced by 'sigma'` leaving `▶ Run` disabled with no beginner hint.
+
+### Findings Fixed in This PR
+
+1. **[HIGH / Scientific Misclassification & DOM Leak] Synthesis (`0 -> X`) and degradation (`X -> 0`) rules were mislabeled as `Dissoc` / `Assoc`, rendered blank empty space instead of `∅`, and leaked a literal `"0"` in Compact Rules**
+   - **Repro:** Load any model with `0 -> A()@CP` and `A()@CP -> 0`, open `Analysis → Rule Cartoons` (or `Network → Rules`). `classifyComplexChange()` compared `reactants.length` vs `products.length` without excluding empty/`0` sides, tagging synthesis as `Dissoc (irreversible)` ("Splits a complex irreversibly") and degradation as `Assoc (irreversible)` ("Joins separate complexes irreversibly"). `RuleCartoon` rendered blank space on empty sides, and `CompactRuleVisualization` rendered `{rule.context.length && rule.comment && ...}` as a stray literal `"0"` whenever `context.length === 0` (also hiding comments on synthesis rules).
+   - **Fix:** Filtered null `'0'` tokens and returned `'no_change_complex'` when either side is empty in `services/ruleAnalysis/ruleChangeClassifier.ts`; added explicit `∅` (`0`) source/sink badges and molecule-level role annotation in `components/RuleCartoon.tsx`; replaced `{rule.context.length && rule.comment && ...}` with `{rule.comment && ...}` in `components/CompactRuleVisualization.tsx`.
+2. **[HIGH / Scientific Correctness & Beginner Clarity] Compartmental transport rules (`TF()@CP -> TF()@NU`) dropped compartments in Rule Cartoons & Compact Rules and claimed `"Mixed — No structural changes detected"` / `"No net change detected"`**
+   - **Repro:** Load built-in Feature Demo `Compartment Nuclear Transport` and open `Analysis → Rule Cartoons` (both Rule Cartoons and Compact Rules subtabs). Both sides rendered identical greyed-out `TF ---> TF` with no `@CP`/`@NU` badges, `Mixed` classification, and `"No structural changes detected."` / `"No net change detected."`.
+   - **Fix:** Preserved `molecule.compartment ?? graph.compartment` in `types/visualization.ts` and `services/visualization/speciesGraphUtils.ts`, added `detectCompartmentChanges`, added `'translocation'` rule kind and summary phrasing in `services/ruleAnalysis/ruleChangeTypes.ts`, `services/ruleAnalysis/ruleChangeClassifier.ts`, and `components/RuleChangeBadges.tsx`, added `'translocate'` operations in `services/visualization/compactRuleBuilder.ts` and `components/CompactRuleVisualization.tsx`, and rendered highlighted `@Comp` badges on `components/MoleculeGlyph.tsx` and `components/RuleCartoon.tsx`.
+3. **[HIGH / Missing Species & Malformed Reactions] `FluxAnalysisTab` omitted all generated/complex species from `Focus Species`, rendered blank half-arrows (`→ A`, `A →`) for synthesis/degradation reactions, and used non-unique rule-name table keys**
+   - **Repro:** Run `A(b) + B(b) <-> A(b!1).B(b!1)` with `0 -> A(b)` and `A(b) -> 0`, then open `Analysis → Flux Analysis`. `Focus Species` listed only seed species (`A(b)`, `B(b)`), omitting complex `A(b!1).B(b!1)`, and the table/CSV displayed ` → A(b)` and `A(b) → `.
+   - **Fix:** Derived `speciesNames` from `model.species` unioned with all distinct reactant/product species in the expanded reactions, formatted empty sides as `'0'` in table, tooltips, and CSV exports, and keyed rows by `${f.reactionName}-${f.reactionIndex}` in `components/tabs/FluxAnalysisTab.tsx`.
+4. **[HIGH / Beginner Recovery & Diff Clarity] PyBioNetFit `__FREE` template models in Published Models (`Miller 2025`) gave opaque parse errors, and `VersionHistoryTab` Modified diffs omitted the changed item's section and name**
+   - **Repro:** Load `Miller 2025` from `Models → Published Models` -> status banner showed only `[PARSE_ERROR] (parse) Unknown parameter dependency 'sigma__FREE' referenced by 'sigma'` with no guidance. Edit `kf` in any model and open `Analysis → Version History` -> `Modified (1)` displayed only `- 0.1` / `+ 0.25` without naming `[parameters] kf`.
+   - **Fix:** Added `formatParseErrorMessage` and multi-line `*__FREE` placeholder markers in `src/utils/parseErrorMarkers.ts` (wired in `App.tsx`) explaining PyBioNetFit placeholders in plain English and marking every placeholder line; rendered `~ [{c.section}] {c.name}` at the top of each Modified diff entry in `components/tabs/VersionHistoryTab.tsx`.
+
+### Controls & Tabs Audited
+
+- **Header & Editor:** Code / Designer Mode, Explorer toggle (cramped `1280×800` check), inline rename, Share modal, BNGL Syntax Guide, About, Contact Us, light/dark theme toggle, Models gallery search & category tabs, Format, Parse, Run, Options popover, Parameter Sliders, Hide/Expand editor, all 6 Editor exports (`BNGL`, `SBML`, `NET`, `ODE`, `SED-ML`, `OMEX`).
+- **Time Courses & Network:** Linear/Log axes, Reset View, Custom Expressions, Current View & Full Result ZIP export inspection via `jszip`; all 5 Network subtabs (`Contact Map`, `Regulatory`, `Rules`, `Influence`, `Analysis`).
+- **All 18 Analysis Tabs (before & after running, plus deep interactive probes and model-switch checks):** Parameter Scan (1D/2D + inverted bounds), Local Sensitivity, Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood (noted live-only narrow-viewport overlay already fixed on base), Steady State, Bifurcation Analysis (valid + negative Max Steps + Start=End), Temporal Info Theory, Trajectory Explorer, Flux Analysis, Rule Cartoons & Compact Rules, What-If Compare, Verification, Model Explorer, Jupyter Export (`.ipynb` verified), Version History (Save, Compare From Here, semantic diffs), PK/PD Framework.
+- **OPFS Workspace:** Created Browser Project, verified Explorer actions and ZIP export.
+
+### Verification
+
+- Focused Vitest suite (`ruleChangeClassifier`, `RuleCartoonAndCompact`, `FluxAnalysisTab`, `parseErrorMarkers`, `VersionHistoryRestore`): PASS (`5/5` files, `28/28` tests).
+- `npm run type-check`: PASS (0 errors).
+- Changed-file `npx eslint`: PASS (0 errors across all 18 modified/added files).
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (no budget regressions).
+- `npm run test:fast`: PASS (`138/138` files, `1,218/1,218` tests).
+- `npm run build:quick && npm run build:verify`: PASS (`103` dist JS chunks, `7` BNG3 WASM artifacts, `0` legacy).
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1` in Chromium).
+- Rebuilt local preview Playwright E2E verifier (`1280×800`): PASS across all 4 fixes (`0` `pageerror`s).

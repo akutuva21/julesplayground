@@ -10,6 +10,9 @@ export interface VisualizationComponent {
 export interface VisualizationMolecule {
   name: string;
   components: VisualizationComponent[];
+  compartment?: string;
+  role?: VisualizationComponentRole;
+  compartmentRole?: VisualizationComponentRole;
   position?: { x: number; y: number };
   color?: string;
   textColor?: string;
@@ -32,6 +35,7 @@ export type OperationType =
   | 'bind'
   | 'unbind'
   | 'state_change'
+  | 'translocate'
   | 'add_molecule'
   | 'remove_molecule';
 
