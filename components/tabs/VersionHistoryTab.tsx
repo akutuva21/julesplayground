@@ -257,7 +257,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
             </Button>
           )}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-xs text-slate-600 dark:text-slate-300">
           <span>
             {history.length > 0
               ? `${history.length} version${history.length !== 1 ? 's' : ''} saved locally${hasUnsavedChanges ? ' · Unsaved edits in editor' : ' · Up to date with HEAD'}`
@@ -299,6 +299,8 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                 return (
                   <button
                     key={version.id}
+                    type="button"
+                    aria-current={isSelected ? 'true' : undefined}
                     onClick={() => setSelectedVersionId(version.id)}
                     className={`w-full text-left p-2 rounded-md text-xs transition-colors ${
                       isSelected
@@ -370,20 +372,20 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                   {displayedDiff && displayedDiff.changes.length > 0 ? (
                     <>
                       {displayedDiff.summary && (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 italic">
+                        <p className="text-xs text-slate-600 dark:text-slate-300 italic">
                           {displayedDiff.summary}
                         </p>
                       )}
                       {displayedDiff.changes.filter(c => c.type === 'added').length > 0 && (
                         <div>
-                          <h4 className="text-xs font-semibold text-green-700 dark:text-green-400 mb-1">
+                          <h4 className="text-xs font-semibold text-green-800 dark:text-green-300 mb-1">
                             Added ({displayedDiff.changes.filter(c => c.type === 'added').length})
                           </h4>
                           {displayedDiff.changes.filter(c => c.type === 'added').map((c, i) => (
                             <div key={i} className="text-xs p-1.5 bg-green-50 dark:bg-green-900/20 rounded mb-1 font-mono break-all">
-                              <span className="text-green-700 dark:text-green-300">+ [{c.section}] {c.name}</span>
+                              <span className="text-green-800 dark:text-green-300">+ [{c.section}] {c.name}</span>
                               {c.newValue && (
-                                <div className="text-green-600 dark:text-green-400 font-sans mt-0.5">{c.newValue}</div>
+                                <div className="text-green-800 dark:text-green-300 font-sans mt-0.5">{c.newValue}</div>
                               )}
                             </div>
                           ))}
@@ -391,14 +393,14 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                       )}
                       {displayedDiff.changes.filter(c => c.type === 'removed').length > 0 && (
                         <div>
-                          <h4 className="text-xs font-semibold text-red-700 dark:text-red-400 mb-1">
+                          <h4 className="text-xs font-semibold text-red-800 dark:text-red-300 mb-1">
                             Removed ({displayedDiff.changes.filter(c => c.type === 'removed').length})
                           </h4>
                           {displayedDiff.changes.filter(c => c.type === 'removed').map((c, i) => (
                             <div key={i} className="text-xs p-1.5 bg-red-50 dark:bg-red-900/20 rounded mb-1 font-mono break-all">
-                              <span className="text-red-700 dark:text-red-300">- [{c.section}] {c.name}</span>
+                              <span className="text-red-800 dark:text-red-300">- [{c.section}] {c.name}</span>
                               {c.oldValue && (
-                                <div className="text-red-600 dark:text-red-400 font-sans mt-0.5">{c.oldValue}</div>
+                                <div className="text-red-800 dark:text-red-300 font-sans mt-0.5">{c.oldValue}</div>
                               )}
                             </div>
                           ))}
@@ -406,15 +408,15 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                       )}
                       {displayedDiff.changes.filter(c => c.type === 'modified').length > 0 && (
                         <div>
-                          <h4 className="text-xs font-semibold text-amber-700 dark:text-amber-400 mb-1">
+                          <h4 className="text-xs font-semibold text-amber-800 dark:text-amber-300 mb-1">
                             Modified ({displayedDiff.changes.filter(c => c.type === 'modified').length})
                           </h4>
                           {displayedDiff.changes.filter(c => c.type === 'modified').map((c, i) => (
                             <div key={i} className="text-xs p-1.5 bg-amber-50 dark:bg-amber-900/20 rounded mb-1 font-mono break-all">
-                              {c.oldValue && <div className="text-red-600 dark:text-red-400">- {c.oldValue}</div>}
-                              {c.newValue && <div className="text-green-600 dark:text-green-400">+ {c.newValue}</div>}
+                              {c.oldValue && <div className="text-red-800 dark:text-red-300">- {c.oldValue}</div>}
+                              {c.newValue && <div className="text-green-800 dark:text-green-300">+ {c.newValue}</div>}
                               {c.detail && (
-                                <div className="text-amber-600 dark:text-amber-400 font-sans mt-0.5">{c.detail}</div>
+                                <div className="text-amber-800 dark:text-amber-300 font-sans mt-0.5">{c.detail}</div>
                               )}
                             </div>
                           ))}
@@ -445,7 +447,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
               <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100 mb-2">
                 Behavioral Bisection
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+              <p className="text-xs text-slate-600 dark:text-slate-300 mb-3">
                 Find which version caused a behavioral change using binary search.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -488,12 +490,12 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
               </div>
               {bisectionResult && (
                 <div className="mt-3 p-2 bg-amber-50 dark:bg-amber-900/20 rounded text-xs">
-                  <p className="font-semibold text-amber-700 dark:text-amber-400">
+                  <p className="font-semibold text-amber-800 dark:text-amber-300">
                     Behavioral change between: {bisectionResult.transitionFrom?.label || bisectionResult.transitionFrom?.id?.slice(0, 8)}
                     {' → '}
                     {bisectionResult.transitionTo?.label || bisectionResult.transitionTo?.id?.slice(0, 8)}
                   </p>
-                  <p className="text-slate-500 mt-1">
+                  <p className="text-slate-600 dark:text-slate-300 mt-1">
                     {bisectionResult.steps} simulations performed
                   </p>
                 </div>
