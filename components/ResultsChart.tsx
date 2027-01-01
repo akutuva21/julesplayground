@@ -471,10 +471,6 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     ? chartData.filter(({ time }) => Number.isFinite(time) && time > 0)
     : chartData, [chartData, xAxisScale]);
 
-  const undefinedExpressions = useMemo(() => expressions
-    .filter((expr) => expr.type === 'math' && timeSeriesRows.some((row) => row[expr.name] === null))
-    .map((expr) => expr.name), [timeSeriesRows, expressions]);
-
   const speciesToPlot = useMemo(
     () => (results?.headers ?? []).filter(h => h !== 'time'),
     [results?.headers],
@@ -560,6 +556,15 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (filterMode === 'search') return searchTerm.trim() === '' ? true : name.toLowerCase().includes(searchTerm.toLowerCase());
     return true;
   }, [filterMode, searchTerm]);
+  const filteredExpressions = useMemo(
+    () => expressions.filter((expr) => filterVisibleSpecies(expr.name)),
+    [expressions, filterVisibleSpecies],
+  );
+
+  const undefinedExpressions = useMemo(() => filteredExpressions
+    .filter((expr) => expr.type === 'math' && timeSeriesRows.some((row) => row[expr.name] === null))
+    .map((expr) => expr.name), [timeSeriesRows, filteredExpressions]);
+
   const currentDomain = zoomHistory.length > 0 ? zoomHistory[zoomHistory.length - 1] : undefined;
   const highlightSet = useMemo(() => new Set(highlightedSeries), [highlightedSeries]);
 
@@ -632,7 +637,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (plotData.length === 0) return ['dataMin', 'dataMax'] as const;
 
     const activeLogKeys = plotSeriesKeys
-      .filter((key) => visibleSpecies.has(key))
+      .filter((key) => visibleSpecies.has(key) && filterVisibleSpecies(key))
       .map((key) => `__${key}`);
     let minVal = Infinity;
     let maxVal = -Infinity;
@@ -649,7 +654,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (minVal === Infinity || maxVal === -Infinity) return ['dataMin', 'dataMax'] as const;
     const padding = Math.max(1e-6, maxVal - minVal) * 0.08;
     return [minVal - padding, maxVal + padding] as const;
-  }, [currentDomain, plotData, plotSeriesKeys, visibleSpecies, yAxisScale]);
+  }, [currentDomain, filterVisibleSpecies, plotData, plotSeriesKeys, visibleSpecies, yAxisScale]);
 
   const filteredSpecies = useMemo(
     () => speciesToPlot.filter(filterVisibleSpecies).map((name, colorIndex) => ({ name, colorIndex })),
@@ -663,15 +668,14 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         color: CHART_COLORS[colorIndex % CHART_COLORS.length],
         inactive: !visibleSpecies.has(name),
       })),
-      ...expressions
-        .filter((expr) => filterVisibleSpecies(expr.name))
+      ...filteredExpressions
         .map((expr) => ({
           value: expr.name,
           color: expr.color,
           inactive: !visibleSpecies.has(expr.name),
         })),
     ],
-    [expressions, filterVisibleSpecies, filteredSpecies, visibleSpecies],
+    [filteredExpressions, filteredSpecies, visibleSpecies],
   );
 
   const buildExportDescriptor = useCallback(async () => {
@@ -765,7 +769,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
               yDomain={yDomain}
               formatAxisValue={formatAxisValue}
               filteredSpecies={filteredSpecies}
-              expressions={expressions}
+              expressions={filteredExpressions}
               visibleSpecies={visibleSpecies}
               highlightSet={highlightSet}
               selection={selection}

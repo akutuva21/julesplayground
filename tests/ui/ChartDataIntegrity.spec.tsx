@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ResultsChart } from '../../components/ResultsChart';
 import { loadExpressionMath } from '../../services/bngl/expressionEvaluatorCache';
@@ -29,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const results = {
@@ -87,4 +88,24 @@ it('exports only positive times on log X, with original units and the complete l
   expect(await currentData('gdat')).toBe('# time\tFree\tBound\tRate\n0.5\t5\t5\t10\n1\t2\t8\t2\n');
   fireEvent.click(toggle);
   expect(await currentData('gdat')).toBe(linear);
+});
+
+it('filters the rendered curves, legend and exported columns together without losing expressions', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(720);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(360);
+  await renderChart();
+  const lines = () => document.querySelectorAll('.recharts-line-curve');
+  await waitFor(() => expect(lines()).toHaveLength(3));
+  fireEvent.click(screen.getByText('Search'));
+  const search = screen.getByLabelText('Filter series');
+  fireEvent.change(search, { target: { value: 'Bound' } });
+  expect(screen.queryByText('Rate')).toBeNull();
+  expect(await currentData('gdat')).toBe('# time\tBound\n0\t0\n0.5\t5\n1\t8\n');
+  await waitFor(() => expect(lines()).toHaveLength(1));
+  fireEvent.change(search, { target: { value: 'rate' } });
+  expect(screen.getByText('Rate')).toBeTruthy();
+  expect(await currentData('gdat')).toBe('# time\tRate\n0\tNaN\n0.5\t10\n1\t2\n');
+  await waitFor(() => expect(lines()).toHaveLength(1));
+  fireEvent.click(screen.getByText('All'));
+  await waitFor(() => expect(lines()).toHaveLength(3));
 });
