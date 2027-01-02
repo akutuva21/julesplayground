@@ -492,3 +492,41 @@ Branch `fix/daily-redteam-2026-12-25` targets `main` at `e57a702d`. No red-team 
   - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
   - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
   - Independent `BNG2.pl` oracle: EXIT 0 on Designer-generated compartmentalized BNGL and on `@EC::A(b)` / `@EC:$B(a)` / `kf/0.5` model.
+
+---
+
+## 2027-01-02
+
+- **Branch / Base**: `fix/daily-redteam-2027-01-02` (base: `fix/daily-redteam-2027-01-01`, previous stacked PR: `#1259`; deduplicated against all open PRs `#1215`–`#1262` with zero file overlap)
+- **Hunted Lanes** (not hunted in the previous two runs, 2026-12-31 and 2027-01-01):
+  1. **Lane 1 — WASM Solver & WebWorker Lifecycle** (`services/bng3Loader.ts`, `services/bnglWorker.ts`, `services/BnglWorkerPool.ts`, `services/bnglService.ts`, `services/modelSourceRegistry.ts`, `services/workerResultTransport.ts`)
+- **Verified Fixes (4)**:
+  1. **Dropped `YIELD_NF_PHASE` trajectories and failed `ODE -> NF (continue=>1)` continuation handoffs in `runFiniteActionsWithSession`** (`services/bng3Loader.ts`; regression test: `tests/services/bng3YieldNfPhase.spec.ts`):
+     - `runFiniteActionsWithSession` forwarded `continue: true` into `nfClient.nfRun(...)` during `YIELD_NF_PHASE` even though `bng3_finite` had already materialized the prior phase's terminal species into `nfYield.bngl_source` + `species_overrides` and set `t_start`, causing every `ODE -> NF (continue=>1)` protocol to fail with `[UNSUPPORTED_OPTION]`.
+     - Even when `continue` was `false` (or NF-only in `authored` mode), `runFiniteActionsWithSession` discarded `nfCall.response` and `nfCall.buffers` after calling `sessionResume`, dropping all NFsim rows, `dataBySuffix` entries, phase summaries, warnings, `terminalState`, and `lastValidTime`.
+     - Omitted `continue` from the standalone `nfRun` call when handing off materialized state, added `mergeYieldedNfPhases` to splice finite and yielded NF phases in chronological `phase_index` order with recomputed `row_start`/`row_count` and suffix maps, and added best-effort `sessionResume({ ok: false })` cleanup on NF phase failure.
+  2. **Unbounded `saveConcentrations` hangs, stale network reuse across limit changes, and dropped `networkOptions` in `bng3_export_text`** (`services/bnglWorker.ts`; regression test: `tests/services/workerPersistentSessionLimits.spec.ts`):
+     - `runWithPersistentSession` ran `sessionUpdate({ actions: [saveParameters, saveConcentrations] })` before `session_run_actions` received `maxSpecies`/`maxReactions`/`maxIterations`/`maxAgg`, triggering unbounded network expansion (ignoring `maxAgg: 2` on finite chains and hanging on unbounded polymerizing models) and silently reusing the previously expanded network when limits changed across runs.
+     - Isolated expansion-limited runs into one-shot `runFiniteActionsWithBng3` (matching `compartmentOverrides` isolation), forwarded `model.networkOptions` defaults (`maxSpecies`, `maxReactions`, `maxIter`, `maxAgg`) into simulation `actionParams`, and forwarded cached `model.networkOptions` (`maxSpecies`, `maxReactions`, `maxIter`, `maxAgg`, `maxStoich`) into `exportTextWithBng3` for `bng3_export_text`.
+  3. **Silent loss of `speciesData`/`firingLog`/`dataBySuffix` and variable-length trajectory crashes in `BnglWorkerPool.runEnsemble` `SharedArrayBuffer` path** (`services/BnglWorkerPool.ts`, `services/bnglWorker.ts`; regression test: `tests/services/workerPoolEnsembleSharedFallback.spec.ts`):
+     - `BnglWorkerPool.runEnsemble` entered the fixed-shape `SharedArrayBuffer` path whenever pilot runs had matching `(rowCount, headers)`—even when callers requested `includeSpeciesData` or `recordFirings` (or pilot runs included `speciesData`, `firingLog`, `dataBySuffix`, or `truncated`), silently dropping all rich payload fields.
+     - On variable-length trajectories (`steadyState`, `stop_if`, `maxEvents`, `maxSteps`, or late stochastic early termination), `writeResultsToSharedOutput` threw `Shared ensemble row count mismatch` and crashed the entire ensemble.
+     - Gated the fixed-shape shared path against rich payloads and variable-length configurations, and added graceful fallback in `bnglWorker.ts` (`simulate_success` on shape mismatch) and `BnglWorkerPool.ts` (materializing completed shared slots + merging fallback runs into ordered `SimulationResults[]`).
+  4. **Dropped slider/inferred parameter overrides in `bnglService.parameterScan`, `bnglService.generateNetwork`, and `BnglWorkerPool`** (`services/modelSourceRegistry.ts`, `services/bnglService.ts`, `services/BnglWorkerPool.ts`, `services/bnglWorker.ts`; regression test: `tests/services/workerSliderOverridePropagation.spec.ts`):
+     - `bnglService.parameterScan` omitted `this.getParameterOverridesForSource(source)` (unlike `evalObservable`, `exportText`, `interchangeExport`, and `analyze`), silently scanning with pre-slider BNGL parameters after `simulatePreparedWithOverrides`.
+     - `bnglService.generateNetwork` and `BnglWorkerPool` (`simulate`, `runEnsemble`, `runParameterSweep`) did not infer parameter edits from modified `model.parameters` relative to the parsed baseline snapshot, and `bnglWorker.ts` ignored `parameterOverrides` in direct-model `simulate` and `generate_network` payloads.
+     - Added `inferRegisteredModelParameterOverrides` in `modelSourceRegistry.ts` (guarded against independently edited inline sources), propagated retained/inferred overrides through `parameterScan`, `generateNetwork`, and `BnglWorkerPool` (letting per-point sweep overrides win over baseline edits), and applied them in `bnglWorker.ts`.
+- **Probed Clean**:
+  - `Bng3WorkerSessionManager` persistent-session reset across `species_overrides` -> `parameter_overrides` -> no overrides on parameter-driven seed species (`A() A0`: 500 -> 250 -> 100).
+  - `YIELD_INTERCHANGE_OP` (`writeSBML()` followed by `simulate(...)` in authored actions).
+  - `normalizeBnglSourceForFiniteOnePhase` with `setParameter`/`setConcentration`/`setOption` preceding `simulate(...)`.
+  - Note: in `bng3_finite`, `seed: 0` is treated as unseeded/random for `ssa`/`pla`/`psa` while `seed >= 1` is deterministic (`TrajectoryExplorerTab` already enforces `seed >= 1` and existing `BnglWorkerPool.spec.ts` locks default seed indexing `[0, 1, ...]`).
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors across all 9 modified/added `.ts` files)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched)
+  - `npm run test:fast`: PASS (162/162 files, 1,255/1,255 tests)
+  - `npm run test:full:safe`: PASS (124/124 files, 1,030/1,030 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (103 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1 in Chromium)
+  - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
