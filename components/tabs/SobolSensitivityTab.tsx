@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { BNGLModel } from '../../types';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -7,29 +7,11 @@ import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
-import type { SobolResult } from '../../services/analysis/SobolSensitivity';
 import { formatValue } from '../../src/utils/formatValue';
-import { ResultsExportControl } from '../ResultsExportDialog';
-import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-  Cell,
-  ReferenceLine
-} from 'recharts';
-
 import { checkBounds } from '../../services/analysis/fitDiagnostics';
+import type { SobolSummary } from '../charts/SobolResultsView';
 
-type SobolSummary = Pick<SobolResult, 'observable' | 'nSimulations' | 'totalVariance'> & {
-  rows: Array<{ name: string; S1: number; ST: number }>;
-  settings: { baseSamples: number; endTime: number; parameterBounds: Array<{ name: string; min: number; max: number }> };
-};
+const LazySobolResultsView = lazy(() => import('../charts/SobolResultsView'));
 interface SobolSensitivityTabProps {
   model: BNGLModel | null;
   bnglText?: string;
@@ -203,41 +185,6 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
     }
   };
 
-  const chartData = results?.rows ?? [];
-
-  const exportDescriptor = useMemo(() => {
-    if (!results) return null;
-    const rows = results.rows.map(({ name, S1, ST }) => ({
-      observable: results.observable, parameter: name, S1, ST,
-    }));
-    const headers = ['observable', 'parameter', 'S1', 'ST'];
-
-    return createStructuredAnalysisResultsExportDescriptor({
-      analysisType: 'Sobol sensitivity analysis',
-      filenamePrefix: 'sobol-sensitivity',
-      result: results,
-      resultFileName: 'sobol-indices',
-      resultLabel: 'Sobol indices',
-      resultDescription: 'First-order and total-order point estimates with output variance and evaluation count.',
-      modelSource: completedModelSource,
-      settings: { ...results.settings, sampling: 'uniform', focusObservable: results.observable },
-      fullTable: {
-        path: 'data/sobol-indices.csv',
-        label: 'Complete Sobol index table',
-        description: 'CSV table preserving parameter labels and point estimates.',
-        rows,
-        headers,
-      },
-      currentTable: {
-        path: 'data/current-view.csv',
-        label: 'Current Sobol view',
-        description: 'Sobol indices for the currently focused observable.',
-        rows,
-        headers,
-      },
-    });
-  }, [completedModelSource, results]);
-
   if (!model) return null;
 
   return (
@@ -252,12 +199,12 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
           
           <div className="space-y-4">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="sobol-base-samples" className="text-xs font-bold text-slate-500 dark:text-slate-400">Base Samples (N)</label>
-              <select 
+              <label htmlFor="sobol-base-samples" className="text-xs font-bold text-slate-600 dark:text-slate-300">Base Samples (N)</label>
+              <select
                 id="sobol-base-samples"
-                value={nSamples} 
+                value={nSamples}
                 onChange={e => setNSamples(Number(e.target.value))}
-                className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none transition-all cursor-pointer"
+                className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none transition-all cursor-pointer"
                 disabled={isAnalyzing}
               >
                 <option value={64}>64 (Fastest)</option>
@@ -266,21 +213,21 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                 <option value={512}>512 (Recommended)</option>
                 <option value={1024}>1024 (Solid)</option>
               </select>
-              <p className="text-[10px] text-slate-600 dark:text-slate-400">Total simulations: {formatValue(nSamples * (2 + activeParams.length))}</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-300">Total simulations: {formatValue(nSamples * (2 + activeParams.length))}</p>
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
               Uniform sampling within each bound. Final value at t = {model.simulationOptions?.t_end ?? 10}.
               BNG3 returns point estimates only.
             </p>
 
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="sobol-focus-obs" className="text-xs font-bold text-slate-500 dark:text-slate-400">Focus Observable</label>
+              <label htmlFor="sobol-focus-obs" className="text-xs font-bold text-slate-600 dark:text-slate-300">Focus Observable</label>
               <select
                 id="sobol-focus-obs"
                 value={selectedObs}
                 onChange={e => setSelectedObs(e.target.value)}
-                className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none transition-all cursor-pointer"
+                className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none transition-all cursor-pointer"
                 disabled={isAnalyzing}
               >
                 {model.observables.map(o => (
@@ -443,105 +390,15 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
       {/* Main Content Area */}
       <div className="min-w-0 w-full 2xl:flex-1 flex flex-col gap-6 2xl:overflow-y-auto">
         {results ? (
-          <div className="space-y-6 pb-6">
-            <Card className="p-6 shadow-xl border-t-4 border-t-amber-500 overflow-hidden relative">
-              <div className="absolute -top-10 -right-10 w-40 h-40 bg-amber-500/5 rounded-full blur-3xl" />
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
-                <div>
-                  <h3 className="text-xl font-black text-slate-800 dark:text-white uppercase tracking-tight">Sobol Indices</h3>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Observable:</span>
-                    <span className="text-xs font-mono font-black text-amber-600">{results.observable} at t = {results.settings.endTime}</span>
-                  </div>
-                </div>
-                <div className="text-[10px] font-bold bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 px-3 py-1 rounded-full text-slate-500 dark:text-slate-400">
-                  N = {formatValue(results.settings.baseSamples)} · {results.nSimulations} evaluations
-                </div>
-                {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
-              </div>
-
-              <div className="h-[450px] min-h-[350px] min-w-0 w-full bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-900/30 rounded-2xl p-4 sm:p-6 border border-slate-100 dark:border-slate-800">
-                <ResponsiveContainer width="100%" height="100%">
-                   <BarChart data={chartData} margin={{ top: 20, right: 30, left: 20, bottom: 60 }} barGap={0}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                    <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={1} />
-                    <XAxis 
-                      dataKey="name" 
-                      angle={-45} 
-                      textAnchor="end" 
-                      interval={0}
-                      fontSize={11}
-                      stroke="#94a3b8"
-                      fontWeight="bold"
-                    />
-                    <YAxis 
-                      domain={[0, 1.1]} 
-                      fontSize={11} 
-                      stroke="#94a3b8" 
-                      fontWeight="bold"
-                      tickFormatter={(v) => v.toFixed(2)}
-                      label={{ value: 'Index Magnitude', angle: -90, position: 'insideLeft', fontSize: 10, fill: '#94a3b8', fontWeight: 'bold' }}
-                    />
-                    <Tooltip 
-                      cursor={{ fill: 'rgba(245, 158, 11, 0.05)' }}
-                      contentStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.95)', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '11px', boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)' }}
-                      itemStyle={{ fontWeight: 'bold' }}
-                      formatter={(v, name) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), String(name ?? 'Index')]}
-                    />
-                    <Legend 
-                      verticalAlign="top" 
-                      align="right" 
-                      wrapperStyle={{ paddingBottom: '30px', fontSize: '11px', fontWeight: 'bold' }} 
-                    />
-                    <Bar dataKey="S1" name="First-order (S1)" fill="#F59E0B" radius={[4, 4, 0, 0]}>
-                      {chartData.map((_entry, index) => (
-                        <Cell key={`cell-s1-${index}`} fillOpacity={0.9} />
-                      ))}
-                    </Bar>
-                    <Bar dataKey="ST" name="Total-order (ST)" fill="#94A3B8" radius={[4, 4, 0, 0]}>
-                      {chartData.map((_entry, index) => (
-                        <Cell key={`cell-st-${index}`} fillOpacity={0.4} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </Card>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <Card className="p-6 bg-amber-50/30 border-l-4 border-l-amber-500">
-                <h4 className="font-black text-amber-800 dark:text-amber-400 mb-3 uppercase tracking-widest text-xs">First-Order Analysis (S1)</h4>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Measures the <strong>direct contribution</strong> of each parameter to the variance of the observable. 
-                  High S1 indicates a "dominant" parameter. If the sum of all S1 is close to 1, the model is predominantly additive.
-                </p>
-                <div className="mt-4 space-y-2">
-                   {[...chartData].sort((a,b) => b.S1 - a.S1).slice(0, 3).map(d => (
-                     <div key={d.name} className="flex justify-between items-center bg-white dark:bg-slate-900 dark:bg-slate-800 p-2 rounded border border-amber-100 dark:border-amber-900/40">
-                       <span className="font-mono text-[10px] font-bold">{d.name}</span>
-                       <span className="text-[10px] font-black text-amber-600">{formatValue(d.S1)}</span>
-                     </div>
-                   ))}
-                </div>
+          <Suspense
+            fallback={(
+              <Card className="p-6 flex items-center justify-center min-h-[350px] text-sm text-slate-600 dark:text-slate-300">
+                Loading Sobol chart…
               </Card>
-
-              <Card className="p-6 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50 border-l-4 border-l-slate-400">
-                <h4 className="font-black text-slate-800 dark:text-slate-200 mb-3 uppercase tracking-widest text-xs">Interaction Analysis (ST - S1)</h4>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Total-order (ST) includes S1 <strong>plus all interaction effects</strong>. 
-                  A large gap between ST and S1 suggests the parameter influences the model through non-linear coupling with other variables.
-                </p>
-                <div className="mt-4 space-y-2">
-                   {[...chartData].sort((a,b) => (b.ST - b.S1) - (a.ST - a.S1)).slice(0, 3).map(d => (
-                     <div key={d.name} className="flex justify-between items-center bg-white dark:bg-slate-900 dark:bg-slate-800 p-2 rounded border border-slate-200 dark:border-slate-700 dark:border-slate-700">
-                       <span className="font-mono text-[10px] font-bold">{d.name}</span>
-                       <span className="text-[10px] font-black text-slate-500 dark:text-slate-400">Δ {formatValue(d.ST - d.S1)}</span>
-                     </div>
-                   ))}
-                </div>
-              </Card>
-            </div>
-          </div>
+            )}
+          >
+            <LazySobolResultsView results={results} completedModelSource={completedModelSource} />
+          </Suspense>
         ) : (
           <EmptyState 
             icon={<div className="text-4xl text-amber-500">⚖️</div>}
