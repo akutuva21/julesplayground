@@ -10,6 +10,7 @@ import {
   ReferenceArea,
   ResponsiveContainer,
 } from 'recharts';
+import { getZoomCoordinate } from '../../src/utils/chartZoom';
 import { formatValue } from '../../src/utils/formatValue';
 import { InlineLegend } from './InteractiveLegend';
 
@@ -22,7 +23,14 @@ export interface TimeSeriesSeries {
   dot?: boolean;
 }
 
+export interface ChartXView {
+  scale: 'linear' | 'log';
+  /** Inclusive bounds in the chart's axis coordinates. */
+  domain?: [number, number];
+}
+
 interface TimeSeriesChartProps {
+  onXViewChange?: (view: ChartXView) => void;
   data: any[];
   series: TimeSeriesSeries[];
   visibleSeries?: Set<string>;
@@ -104,6 +112,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
   data,
   series,
   visibleSeries,
+  onXViewChange,
   onSeriesToggle,
   onSeriesIsolate,
   xAxisLabel = 'Time',
@@ -136,26 +145,28 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     }
   };
 
-  const handleMouseDown = (e: any) => {
+  const handleMouseDown = (e: unknown) => {
     if (!allowZoom) return;
-    if (e && e.activeLabel) {
+    const x = getZoomCoordinate(e);
+    if (x !== null) {
       setSelection({
-        x1: e.activeLabel, x2: e.activeLabel,
+        x1: x, x2: x,
         y1: 'dataMin', y2: 'dataMax'
       });
     }
   };
 
-  const handleMouseMove = (e: any) => {
-    if (selection && e && e.activeLabel) {
-      setSelection({ ...selection, x2: e.activeLabel });
+  const handleMouseMove = (e: unknown) => {
+    const x = getZoomCoordinate(e);
+    if (selection && x !== null) {
+      setSelection({ ...selection, x2: x });
     }
   };
 
   const handleMouseUp = () => {
     if (selection) {
       const { x1, x2 } = selection;
-      if (typeof x1 === 'number' && typeof x2 === 'number' && Math.abs(x1 - x2) > 0.001) {
+      if (typeof x1 === 'number' && typeof x2 === 'number' && x1 !== x2) {
         setZoomHistory([...zoomHistory, {
           x1: Math.min(x1, x2),
           x2: Math.max(x1, x2),
@@ -249,6 +260,10 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     return [valMin, valMax];
   }, [currentDomain, xAxisDomain, xAxisScale, data, xAxisKey, plotData, displayXKey]);
 
+  React.useEffect(() => {
+    onXViewChange?.({ scale: xAxisScale, domain: effectiveXAxisDomain });
+  }, [onXViewChange, xAxisScale, effectiveXAxisDomain]);
+
   const xTicks = useMemo(() => {
     if (!effectiveXAxisDomain) return undefined;
     return xAxisScale === 'log'
@@ -268,15 +283,16 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     let min = Infinity;
     let max = -Infinity;
     for (const s of series) {
+      if (visibleSeries && !visibleSeries.has(s.name)) continue;
       for (let i = 0; i < plotData.length; i++) {
-        const value = Number(plotData[i]?.[`__${s.name}`]);
-        if (!Number.isFinite(value)) continue;
+        const value = plotData[i]?.[`__${s.name}`];
+        if (typeof value !== 'number' || !Number.isFinite(value)) continue;
         if (value < min) min = value;
         if (value > max) max = value;
       }
     }
     return Number.isFinite(min) && Number.isFinite(max) ? [min, max] : undefined;
-  }, [currentDomain, yAxisDomain, yAxisScale, series, plotData]);
+  }, [currentDomain, yAxisDomain, yAxisScale, series, plotData, visibleSeries]);
 
   const yTicks = useMemo(() => {
     if (yAxisScale !== 'log' || !effectiveYAxisDomain) return undefined;

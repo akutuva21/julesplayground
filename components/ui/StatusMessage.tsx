@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useEffectEvent } from 'react';
 import { Status } from '../../types';
 import { CheckCircleIcon } from '../icons/CheckCircleIcon';
 import { ExclamationCircleIcon } from '../icons/ExclamationCircleIcon';
@@ -25,12 +25,13 @@ const colors = {
 }
 
 export const StatusMessage: React.FC<StatusMessageProps> = ({ status, onClose }) => {
+    const dismiss = useEffectEvent(onClose);
     useEffect(() => {
         const timer = setTimeout(() => {
-            onClose();
+            dismiss();
         }, 5000); // Auto-dismiss after 5 seconds
         return () => clearTimeout(timer);
-    }, [onClose, status]);
+    }, [status]);
 
     const isError = status.type === 'error';
     return (
