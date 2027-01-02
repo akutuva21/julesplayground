@@ -600,6 +600,14 @@ const isSharedSimulationOutputDescriptor = (value: unknown): value is SharedSimu
     && value.completionBuffer instanceof SharedArrayBuffer;
 };
 
+const canWriteResultsToSharedOutput = (
+  results: SimulationResults,
+  descriptor: SharedSimulationOutputDescriptor,
+): boolean =>
+  results.data.length === descriptor.rowCount
+  && results.headers.length === descriptor.columnCount
+  && results.headers.every((header, index) => header === descriptor.headers[index]);
+
 const writeResultsToSharedOutput = (
   results: SimulationResults,
   descriptor: SharedSimulationOutputDescriptor
@@ -1159,7 +1167,7 @@ if (typeof ctx.addEventListener === 'function') {
             );
           })();
 
-          if (sharedOutput) {
+          if (sharedOutput && canWriteResultsToSharedOutput(results, sharedOutput)) {
             writeResultsToSharedOutput(results, sharedOutput);
             const response: WorkerResponse = { id, type: 'simulate_shared_success', payload: { slot: sharedOutput.slot } };
             safePostMessage(response);
