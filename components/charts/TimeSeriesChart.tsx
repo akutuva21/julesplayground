@@ -10,6 +10,7 @@ import {
   ReferenceArea,
   ResponsiveContainer,
 } from 'recharts';
+import { getZoomCoordinate } from '../../src/utils/chartZoom';
 import { formatValue } from '../../src/utils/formatValue';
 import { InlineLegend } from './InteractiveLegend';
 
@@ -136,26 +137,28 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     }
   };
 
-  const handleMouseDown = (e: any) => {
+  const handleMouseDown = (e: unknown) => {
     if (!allowZoom) return;
-    if (e && e.activeLabel) {
+    const x = getZoomCoordinate(e);
+    if (x !== null) {
       setSelection({
-        x1: e.activeLabel, x2: e.activeLabel,
+        x1: x, x2: x,
         y1: 'dataMin', y2: 'dataMax'
       });
     }
   };
 
-  const handleMouseMove = (e: any) => {
-    if (selection && e && e.activeLabel) {
-      setSelection({ ...selection, x2: e.activeLabel });
+  const handleMouseMove = (e: unknown) => {
+    const x = getZoomCoordinate(e);
+    if (selection && x !== null) {
+      setSelection({ ...selection, x2: x });
     }
   };
 
   const handleMouseUp = () => {
     if (selection) {
       const { x1, x2 } = selection;
-      if (typeof x1 === 'number' && typeof x2 === 'number' && Math.abs(x1 - x2) > 0.001) {
+      if (typeof x1 === 'number' && typeof x2 === 'number' && x1 !== x2) {
         setZoomHistory([...zoomHistory, {
           x1: Math.min(x1, x2),
           x2: Math.max(x1, x2),

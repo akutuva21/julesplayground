@@ -1,5 +1,6 @@
 import React, { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
+import { getZoomCoordinate } from '../src/utils/chartZoom';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
 import type { CustomExpression } from './ExpressionInputPanel';
@@ -515,18 +516,20 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     });
   }, [timeSeriesRows, plotSeriesKeys, xAxisScale, yAxisScale]);
 
-  const handleMouseDown = useCallback((e: any) => {
-    if (e && e.activeLabel) {
+  const handleMouseDown = useCallback((e: unknown) => {
+    const x = getZoomCoordinate(e);
+    if (x !== null) {
       setSelection({
-        x1: e.activeLabel, x2: e.activeLabel,
-        y1: e.activeCoordinate.y, y2: e.activeCoordinate.y // Placeholder
+        x1: x, x2: x,
+        y1: 'dataMin', y2: 'dataMax'
       });
     }
   }, []);
 
-  const handleMouseMove = useCallback((e: any) => {
-    if (e && e.activeLabel) {
-      setSelection((prev) => (prev ? { ...prev, x2: e.activeLabel } : null));
+  const handleMouseMove = useCallback((e: unknown) => {
+    const x = getZoomCoordinate(e);
+    if (x !== null) {
+      setSelection((prev) => (prev ? { ...prev, x2: x } : null));
     }
   }, []);
 
@@ -534,7 +537,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     setSelection((prev) => {
       if (prev) {
         const { x1, x2 } = prev;
-        if (typeof x1 === 'number' && typeof x2 === 'number' && Math.abs(x1 - x2) > 0.001) {
+        if (typeof x1 === 'number' && typeof x2 === 'number' && x1 !== x2) {
           const newDomain: ZoomDomain = {
             x1: Math.min(x1, x2),
             x2: Math.max(x1, x2),
