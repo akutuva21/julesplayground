@@ -173,8 +173,20 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
         throw new Error('FIM analysis requires the loaded BNGL source and BNG3 WASM worker.');
       }
 
-      if (useLogParams && selected.some(name => !(model.parameters[name] > 0))) {
-        throw new Error('Log sensitivities require positive nominal parameters. Uncheck log sensitivities to use linear values.');
+      if (model.observables.length === 0) {
+        throw new Error('This model has no observables in "begin observables". Add at least one observable to compute local sensitivities.');
+      }
+
+      const nonPositiveSelected = selected.filter((name) => !(model.parameters[name] > 0));
+      if (useLogParams && nonPositiveSelected.length > 0) {
+        const listed = nonPositiveSelected
+          .slice(0, 5)
+          .map((name) => `${name} = ${model.parameters[name]}`)
+          .join(', ');
+        const more = nonPositiveSelected.length > 5 ? ` (+${nonPositiveSelected.length - 5} more)` : '';
+        throw new Error(
+          `Log sensitivities require positive nominal parameters, but ${listed}${more} ${nonPositiveSelected.length === 1 ? 'is' : 'are'} <= 0. Uncheck "Use log-parameter sensitivities" or deselect those parameters.`,
+        );
       }
       const { result: bng3Fim } = await bnglService.analyze<{
         parameterNames?: string[];
@@ -319,13 +331,28 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
     });
   }, [completedModelSource, model, result]);
 
+  const hasObservables = Boolean(model && model.observables.length > 0);
+  const nonPositiveSelectedParams = useMemo(
+    () => (model ? selected.filter((name) => !(model.parameters[name] > 0)) : []),
+    [model, selected],
+  );
+  const settingsChanged = useMemo(() => {
+    if (!result) return false;
+    if (result.settings.logarithmicParameters !== useLogParams) return true;
+    if (result.paramNames.length !== selected.length) return true;
+    const resultSet = new Set(result.paramNames);
+    return selected.some((name) => !resultSet.has(name));
+  }, [result, selected, useLogParams]);
+
   const runDisabledReason = !model
     ? 'Parse a model to run Local Sensitivity Analysis.'
-    : parameterNames.length === 0
-      ? 'This model has no named parameters in a "begin parameters" block. Add at least one parameter to run Local Sensitivity Analysis.'
-      : selected.length === 0
-        ? 'Select at least one parameter below to run Local Sensitivity Analysis.'
-        : undefined;
+    : !hasObservables
+      ? 'This model has no observables in a "begin observables" block. Add at least one observable to run Local Sensitivity Analysis.'
+      : parameterNames.length === 0
+        ? 'This model has no named parameters in a "begin parameters" block. Add at least one parameter to run Local Sensitivity Analysis.'
+        : selected.length === 0
+          ? 'Select at least one parameter below to run Local Sensitivity Analysis.'
+          : undefined;
 
   return (
     <div className="space-y-6">
@@ -363,7 +390,7 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
             <div className="flex gap-2">
               <Button
                 onClick={() => void handleCompute()}
-                disabled={isComputing || !model || selected.length === 0}
+                disabled={isComputing || !model || !hasObservables || selected.length === 0}
                 title={runDisabledReason}
                 className="w-full"
               >
@@ -441,10 +468,23 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
               <input type="checkbox" checked={useLogParams} onChange={(e) => setUseLogParams(e.target.checked)} />
               <span className="text-sm text-slate-600 dark:text-slate-400">Use log-parameter sensitivities (d/d ln p)</span>
             </label>
+            {useLogParams && nonPositiveSelectedParams.length > 0 && (
+              <div
+                role="status"
+                className="rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+              >
+                Log sensitivities require positive parameters, but{' '}
+                <strong>
+                  {nonPositiveSelectedParams.slice(0, 4).map((p) => `${p}=${model?.parameters[p]}`).join(', ')}
+                  {nonPositiveSelectedParams.length > 4 ? ` (+${nonPositiveSelectedParams.length - 4} more)` : ''}
+                </strong>{' '}
+                {nonPositiveSelectedParams.length === 1 ? 'is' : 'are'} &le; 0. Uncheck log sensitivities or deselect them before running.
+              </div>
+            )}
             <div className="flex gap-2">
               <Button
                 onClick={() => void handleCompute()}
-                disabled={isComputing || !model || selected.length === 0}
+                disabled={isComputing || !model || !hasObservables || selected.length === 0}
                 title={runDisabledReason}
               >
                 {isComputing ? 'Computing...' : 'Run Local Sensitivity Analysis'}
@@ -455,6 +495,15 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
           </div>
         </div>
       </Card>
+
+      {result && settingsChanged && (
+        <div
+          role="status"
+          className="rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          Parameter selection or log-sensitivity scale has changed since this run. Click <strong>Run Local Sensitivity Analysis</strong> to refresh the results below.
+        </div>
+      )}
 
       {result && (
         <Card className="space-y-4">

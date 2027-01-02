@@ -569,3 +569,49 @@ The three new Vitest cases failed on the base and passed after the fixes. Type-c
 - `npm run build:quick && npm run build:verify`: PASS (`103` dist JS chunks, `7` BNG3 WASM artifacts, `0` legacy).
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1` in Chromium).
 - Rebuilt local preview Playwright E2E verifier (`1280×800`): PASS across all 4 fixes (`0` `pageerror`s).
+
+---
+
+## 2027-01-02 — Hosted Export Actions, Method Option Validation, Steady-State Horizon & FIM Guards
+
+Audited [https://ruleworld.github.io/bngplayground/](https://ruleworld.github.io/bngplayground/) at `1280×800` (with Explorer both closed and open) in headless Chromium, deduplicated against all 40 open PRs (`#1215`–`#1263`), and verified reproductions on stacked live-audit base `fix/live-audit-2027-01-01` (`#1260`, `e27d54cb`).
+
+### Random Models Audited
+
+- **Pass 1 draw:** `cBNGL Simple` (`Tutorials`), `Compartment Nuclear Transport` (`Feature Demos & NFsim`), `Dushek 2014` (`Published Models`).
+- **Pass 2 draw:** `ABC SSA` (`Tutorials`), `NFsim Coarse Graining` (`Feature Demos & NFsim`), `An 2009` (`Published Models`).
+- **Targeted controls & repros:** `AB`, `Repressilator`, `Toggle`, `LV`, `Lisman`, plus blank/invalid editor inputs, careless `Simulation Options` inputs, and Designer Mode checks.
+
+### Findings Fixed in This PR
+
+1. **[HIGH / Gallery Showstopper & Beginner UX] Official Gallery models with desktop-only file-export actions (`An 2009`, `Lisman`, etc.) crashed immediately on `Run`**
+   - **Repro:** Load `An 2009` (`Published Models`) or `Lisman` (`Published Models`) from the Models Gallery and click `Run` -> simulation immediately failed with `HOST_FS_UNSUPPORTED` (`writemfile(...)`) or raw `[SIMULATION_ERROR] Unknown or unsupported in-memory action: visualize`, even though both models contain valid `generate_network` and `simulate` actions.
+   - **Fix:** Added `stripHostedUnsupportedExportActions` and `formatSkippedExportActionsWarning` in `services/bng3Loader.ts` (wired into `runFiniteActionsWithBng3`, `parameterScanWithBng3`, and `runWithPersistentSession` in `services/bnglWorker.ts`) to comment out pure output-only desktop export actions (`writeMfile`, `writeMexfile`, `writeSBML`, `writeXML`, `writeMDL`, `writeModel`, `writeNetwork`, `writeFile`, `writeSSC`, `visualize`) when runnable simulation/network actions are present — never stripping `readFile(...)` — and surface a clear non-blocking warning pointing beginners to the toolbar `Export` menu. Added plain-English translation for unsupported in-memory actions (including tailored `Analysis → Bifurcation Analysis` / `Parameter Scan` hints) in `services/simulationErrorFormatter.ts`.
+2. **[HIGH / Input Validation & Reset Bug] `SimulationControls` + `SimulationMethodOptions` left method-specific inputs unvalidated (`atol`, `rtol`, `poplevel`, `utl`, `gml`, `equilibrate`, `seed`) and `Reset` never cleared stochastic seeds**
+   - **Repro:** Open `Options → ODE`, type `atol = "abc"` and `rtol = "-1"` -> zero inline validation errors; clicking `Run` sends `NaN` / `-1` into BNG3 WASM and crashes. Enter `Seed = 42` under `SSA` and click `Reset` -> returning to `SSA` still shows `Seed = 42`.
+   - **Fix:** Added `validateSimulationMethodOptions` in `components/SimulationControls.tsx` (preserving `validateSimulationControlOptions` backwards compatibility), wired inline red borders + `role="alert"` beginner errors into `components/SimulationMethodOptions.tsx`, gated `Run` and the `Options` error indicator on active method validation, switched to strict numeric parsing, and cleared `ssaSeed`, `plaSeed`, `psaSeed`, and `nfsimSeed` on `Reset` and workspace scope reset.
+3. **[HIGH / Hardcoded Horizon & Beginner Dead-End] `SteadyStateTab` hardcoded `t_end = 2000` (20× shorter than models like `Repressilator` `t_end = 40000`) and offered zero controls to adjust horizon or tolerance**
+   - **Repro:** Load `Repressilator` (`t_end = 40000`) and open `Analysis → Steady State` -> zero inputs exist; clicking `Run to Steady State` integrates only to hardcoded `t_end = 2000` even when its own warning banner tells users they "may need a longer time horizon".
+   - **Fix:** Added `resolveSteadyStateDefaults` and `validateSteadyStateConfig` in `components/tabs/SteadyStateTab.tsx`, deriving default `Max Time (t_end)` as `max(2000, authored t_end)` (resetting on model switches), and rendered compact, accessible `Max Time (t_end)` and `Tolerance` inputs with inline `role="alert"` validation and disabled-button guidance.
+4. **[HIGH / Beginner UX & Stale Results] `FIMTab` (`Local Sensitivity`) allowed running on zero-observable models, omitted offending parameter names for non-positive log-sensitivity errors, and hid stale-settings drift**
+   - **Repro:** On a model with 0 observables, `Run Local Sensitivity Analysis` stayed enabled until failing. On a model with `k_off = 0` under default log sensitivities, the error did not name `k_off`. Toggling parameters or log-sensitivity scale after a run left stale FIM tables/heatmaps with no warning.
+   - **Fix:** Disabled `Run Local Sensitivity Analysis` with clear guidance when `model.observables.length === 0`, added proactive inline naming of non-positive selected parameters (`k_off=0`) alongside the error message, and added a stale-results `role="status"` banner whenever parameter selection or log-sensitivity scale changes after a completed run in `components/tabs/FIMTab.tsx`.
+
+### Controls & Tabs Audited
+
+- **Header & Editor:** Code / Designer Mode, Explorer toggle (cramped `1280×800` layout check across all 18 Analysis tabs), inline rename, Share modal + live Share URL round-trip in a fresh tab, BNGL Syntax Guide, About, Contact Us, light/dark theme toggle, Hide/Show editor, Models gallery search & categories, Format, Parse, Run, Options popover (all 6 methods + invalid values + Reset), Parameter Sliders, and all 6 Editor exports (`BNGL`, `SBML`, `SED-ML`, `OMEX`, `NET`, `ODE`).
+- **Time Courses & Network:** Linear/Log axes, Reset View, Export Time Courses dialog (`Current view` ZIP inspected via `jszip`), and all 5 Network subtabs (`Contact Map`, `Regulatory`, `Rules`, `Influence`, `Analysis`) on both ODE and NFsim models.
+- **All 18 Analysis Tabs (pre- and post-run + model-switch probes):** Parameter Scan, Local Sensitivity (FIM), Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory, Trajectory Explorer (small ensemble + model switch), Flux Analysis, Rule Cartoons, What-If Compare, Verification, Model Explorer, Jupyter Export, Version History, PK/PD Framework.
+- **OPFS Workspace:** Created Browser Project (`RoundTrip2027`), tested Explorer filter/new-file controls, exported project ZIP (verified with `jszip`), closed project, and reopened from Recent Projects.
+
+### Verification
+
+- Added focused Vitest suite `tests/ui/LiveAuditUxAndHostedActions20270102.spec.tsx` (9 tests covering all 4 fixes).
+- `npm run type-check`: PASS (0 errors).
+- Changed-file `npx eslint`: PASS (0 errors across all 8 modified/added files).
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (budgets untouched).
+- `npm run test:fast`: PASS (`139/139` files, `1,227/1,227` tests).
+- `npm run test:full:safe`: PASS (`96/96` files, `948/948` tests).
+- `npm run build:quick && npm run build:verify`: PASS (`103` dist JS chunks, `7` BNG3 WASM artifacts, `0` legacy).
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1` in Chromium).
+- Rebuilt local preview Playwright E2E verifier (`1280×800`): PASS across all 4 fixes (`0` `pageerror`s).
