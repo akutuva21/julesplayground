@@ -9,7 +9,7 @@ import { BNGLModel, SharedSimulationOutputDescriptor, SimulationOptions, Simulat
 import { toError } from './workerErrorUtils';
 import { materializeSimulationResult, type SimulationResultPayload } from './workerResultTransport';
 import { assertSupportedSolver } from './legacySolverGuard';
-import { getRegisteredModelSource } from './modelSourceRegistry';
+import { getRegisteredModelSource, inferRegisteredModelParameterOverrides } from './modelSourceRegistry';
 
 export interface SharedEnsembleResultsHandle {
     kind: 'shared';
@@ -152,10 +152,11 @@ export const getSharedEnsembleFeatureVector = (
 interface PendingPoolRequest {
     messageId: number;
     successType: WorkerResponse['type'];
+    fallbackSuccessType?: WorkerResponse['type'];
     errorType: WorkerResponse['type'];
     defaultErrorMessage: string;
     errorLogLabel?: string;
-    resolvePayload: (payload: unknown) => void;
+    resolvePayload: (payload: unknown, responseType: WorkerResponse['type']) => void;
     reject: (err: Error) => void;
 }
 
@@ -229,9 +230,9 @@ export class BnglWorkerPool {
         const req = this.pendingWorkerRequests.get(worker)?.get(id);
         if (!req) return;
 
-        if (type === req.successType) {
+        if (type === req.successType || (req.fallbackSuccessType !== undefined && type === req.fallbackSuccessType)) {
             this.removePendingRequest(worker, id);
-            req.resolvePayload(payload);
+            req.resolvePayload(payload, type);
         } else if (type === req.errorType) {
             this.removePendingRequest(worker, id);
             const errType = type === 'simulate_error' ? 'simulate'
@@ -253,9 +254,10 @@ export class BnglWorkerPool {
         successType: WorkerResponse['type'],
         errorType: WorkerResponse['type'],
         defaultErrorMessage: string,
-        mapPayload: (payload: unknown) => T,
+        mapPayload: (payload: unknown, responseType: WorkerResponse['type']) => T,
         errorLogLabel?: string,
         signal?: AbortSignal,
+        fallbackSuccessType?: WorkerResponse['type'],
     ): Promise<T> {
         return new Promise((resolve, reject) => {
             const requests = this.pendingWorkerRequests.get(worker);
@@ -290,13 +292,14 @@ export class BnglWorkerPool {
             const req: PendingPoolRequest = {
                 messageId,
                 successType,
+                fallbackSuccessType,
                 errorType,
                 defaultErrorMessage,
                 errorLogLabel,
-                resolvePayload: (payload) => {
+                resolvePayload: (payload, responseType) => {
                     cleanupAbort();
                     try {
-                        resolve(mapPayload(payload));
+                        resolve(mapPayload(payload, responseType));
                     } catch (error) {
                         reject(error instanceof Error ? error : new Error(String(error)));
                     }
@@ -389,12 +392,18 @@ export class BnglWorkerPool {
         const idx = workerIdx ?? (this.nextWorkerIdx++ % this.workers.length);
         const worker = this.workers[idx];
         const source = getRegisteredModelSource(model);
+        const parameterOverrides = inferRegisteredModelParameterOverrides(model);
         return this.requestOnWorker(
             worker,
             (messageId) => ({
                 id: messageId,
                 type: 'simulate',
-                payload: (source !== undefined ? { model, options, source } : { model, options }) as { model: BNGLModel; options: SimulationOptions }
+                payload: {
+                    model,
+                    options,
+                    ...(source !== undefined ? { source } : {}),
+                    ...(parameterOverrides ? { parameterOverrides } : {}),
+                } as { model: BNGLModel; options: SimulationOptions }
             }),
             'simulate_success',
             'simulate_error',
@@ -425,6 +434,7 @@ export class BnglWorkerPool {
         if (this.workers.length < desiredWorkers) await this.initialize(desiredWorkers);
         const workers = this.workers.slice(0, desiredWorkers);
 
+        const baselineOverrides = inferRegisteredModelParameterOverrides(model);
         return this.withPreparedModels(workers, model, signal, async (modelIds) => {
             const initialWaveCount = Math.min(count, workers.length);
             const initialResults: SimulationResults[] = new Array(initialWaveCount);
@@ -435,7 +445,7 @@ export class BnglWorkerPool {
                         workers[taskIdx],
                         modelIds[taskIdx],
                         { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
-                        undefined,
+                        baselineOverrides,
                         signal,
                     );
                     initialResults[taskIdx] = result;
@@ -453,7 +463,23 @@ export class BnglWorkerPool {
             }
 
             const referenceResult = initialResults[0];
+            const hasVariableLengthRisk =
+                Boolean(options?.steadyState)
+                || options?.maxEvents !== undefined
+                || options?.maxSteps !== undefined
+                || (model?.simulationPhases ?? []).some((phase) => Boolean(phase.stop_if || phase.steady_state));
+            const needsRichPayload =
+                Boolean(options?.includeSpeciesData)
+                || Boolean(options?.recordFirings)
+                || initialResults.some((result) =>
+                    (result.speciesData && result.speciesData.length > 0)
+                    || (result.firingLog && result.firingLog.length > 0)
+                    || Boolean(result.dataBySuffix)
+                    || Boolean((result as SimulationResults & { truncated?: boolean }).truncated)
+                );
             const hasSharedShape = canUseSharedArrayBuffer()
+                && !hasVariableLengthRisk
+                && !needsRichPayload
                 && referenceResult.data.length > 0
                 && referenceResult.headers.length > 0
                 && initialResults.every((result) =>
@@ -472,27 +498,60 @@ export class BnglWorkerPool {
                     writeSimulationResultsToShared(shared, taskIdx, initialResults[taskIdx]);
                 }
 
+                let fallbackResults: Map<number, SimulationResults> | undefined;
+
                 await this.runBoundedEnsembleTasks(workers, count, initialWaveCount, async (workerIdx, taskIdx) => {
                     const worker = workers[workerIdx];
                     const modelId = modelIds[workerIdx];
-                    await this.simulateCachedOnWorkerShared(
-                        worker,
-                        modelId,
-                        { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
-                        {
-                            slot: taskIdx,
-                            runCount: shared.runCount,
-                            rowCount: shared.rowCount,
-                            columnCount: shared.columnCount,
-                            headers: shared.headers,
-                            valuesBuffer: shared.values.buffer as SharedArrayBuffer,
-                            completionBuffer: shared.completion.buffer as SharedArrayBuffer
-                        },
-                        signal,
-                    );
+                    const taskOptions = { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx };
+                    if (fallbackResults) {
+                        const res = await this.simulateCachedOnWorker(
+                            worker,
+                            modelId,
+                            taskOptions,
+                            baselineOverrides,
+                            signal,
+                        );
+                        fallbackResults.set(taskIdx, res);
+                    } else {
+                        const fallback = await this.simulateCachedOnWorkerShared(
+                            worker,
+                            modelId,
+                            taskOptions,
+                            {
+                                slot: taskIdx,
+                                runCount: shared.runCount,
+                                rowCount: shared.rowCount,
+                                columnCount: shared.columnCount,
+                                headers: shared.headers,
+                                valuesBuffer: shared.values.buffer as SharedArrayBuffer,
+                                completionBuffer: shared.completion.buffer as SharedArrayBuffer
+                            },
+                            signal,
+                            baselineOverrides,
+                        );
+                        if (fallback !== undefined) {
+                            fallbackResults ??= new Map();
+                            fallbackResults.set(taskIdx, fallback);
+                        }
+                    }
                     completed++;
                     onProgress?.(completed);
                 });
+
+                if (fallbackResults) {
+                    const materialized: SimulationResults[] = new Array(count);
+                    for (let taskIdx = 0; taskIdx < count; taskIdx++) {
+                        if (taskIdx < initialWaveCount) {
+                            materialized[taskIdx] = initialResults[taskIdx];
+                        } else if (fallbackResults.has(taskIdx)) {
+                            materialized[taskIdx] = fallbackResults.get(taskIdx)!;
+                        } else {
+                            materialized[taskIdx] = materializeSharedSimulationResult(shared, taskIdx);
+                        }
+                    }
+                    return materialized;
+                }
 
                 return shared;
             }
@@ -510,7 +569,7 @@ export class BnglWorkerPool {
                     worker,
                     modelId,
                     { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
-                    undefined,
+                    baselineOverrides,
                     signal,
                 );
                 results[taskIdx] = res;
@@ -539,6 +598,7 @@ export class BnglWorkerPool {
         if (this.workers.length < workerCount) await this.initialize(workerCount);
         const workers = this.workers.slice(0, workerCount);
 
+        const baselineOverrides = inferRegisteredModelParameterOverrides(model);
         return this.withPreparedModels(workers, model, signal, async (modelIds) => {
             const results = new Array<SimulationResults>(overrides.length);
             let nextIndex = 0;
@@ -550,12 +610,15 @@ export class BnglWorkerPool {
                         throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
                     }
                     const jobIndex = nextIndex++;
+                    const effectiveOverrides = baselineOverrides
+                        ? { ...baselineOverrides, ...overrides[jobIndex] }
+                        : overrides[jobIndex];
                     try {
                         results[jobIndex] = await this.simulateCachedOnWorker(
                             worker,
                             modelIds[workerIndex],
                             options,
-                            overrides[jobIndex],
+                            effectiveOverrides,
                             signal,
                         );
                     } catch (err) {
@@ -687,20 +750,30 @@ export class BnglWorkerPool {
         options: SimulationOptions,
         sharedOutput: SharedSimulationOutputDescriptor,
         signal?: AbortSignal,
-    ): Promise<void> {
+        parameterOverrides?: Record<string, number>,
+    ): Promise<SimulationResults | undefined> {
         return this.requestOnWorker(
             worker,
             (messageId) => ({
                     id: messageId,
                     type: 'simulate',
-                    payload: { modelId, options, sharedOutput }
+                    payload: {
+                        modelId,
+                        options,
+                        sharedOutput,
+                        ...(parameterOverrides ? { parameterOverrides } : {}),
+                    }
                 }),
             'simulate_shared_success',
             'simulate_error',
             'Simulation failed',
-            () => undefined,
+            (payload, responseType) =>
+                responseType === 'simulate_success'
+                    ? materializeSimulationResult(payload as SimulationResultPayload)
+                    : undefined,
             'simulate_error',
             signal,
+            'simulate_success',
         );
     }
 

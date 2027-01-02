@@ -1152,6 +1152,171 @@ function buildTerminalStateMaps(resp: NfRunResponse): {
   return { finalObservables, finalSpecies };
 }
 
+interface YieldedNfPhaseRecord {
+  phaseIndex: number;
+  summary: Bng3PhaseSummary;
+  results: Bng3SimulationResults;
+}
+
+function mergeYieldedNfPhases(
+  finiteResults: Bng3SimulationResults,
+  yieldedNfPhases: YieldedNfPhaseRecord[],
+): Bng3SimulationResults {
+  if (yieldedNfPhases.length === 0) return finiteResults;
+
+  interface PhaseChunk {
+    phaseIndex: number;
+    kind: 'finite' | 'nf';
+    summary?: Bng3PhaseSummary;
+    rows: Record<string, number>[];
+    results?: Bng3SimulationResults;
+  }
+
+  const chunks: PhaseChunk[] = [];
+  const finitePhases = finiteResults.phases ?? [];
+  if (finitePhases.length > 0) {
+    for (const phase of finitePhases) {
+      const start = Math.max(0, phase.row_start);
+      const end = Math.min(finiteResults.data.length, start + Math.max(0, phase.row_count));
+      chunks.push({
+        phaseIndex: phase.phase_index,
+        kind: 'finite',
+        summary: phase,
+        rows: finiteResults.data.slice(start, end),
+      });
+    }
+  } else if (finiteResults.data.length > 0) {
+    chunks.push({
+      phaseIndex: -1,
+      kind: 'finite',
+      rows: finiteResults.data,
+    });
+  }
+
+  for (const nfPhase of yieldedNfPhases) {
+    chunks.push({
+      phaseIndex: nfPhase.phaseIndex,
+      kind: 'nf',
+      summary: nfPhase.summary,
+      rows: nfPhase.results.data,
+      results: nfPhase.results,
+    });
+  }
+
+  chunks.sort((a, b) => a.phaseIndex - b.phaseIndex);
+
+  const headerSet = new Set<string>(['time']);
+  const headers: string[] = ['time'];
+  for (const h of finiteResults.headers) {
+    if (h && !headerSet.has(h)) {
+      headerSet.add(h);
+      headers.push(h);
+    }
+  }
+  for (const nfPhase of yieldedNfPhases) {
+    for (const h of nfPhase.results.headers) {
+      if (h && !headerSet.has(h)) {
+        headerSet.add(h);
+        headers.push(h);
+      }
+    }
+  }
+
+  const mergedData: Record<string, number>[] = [];
+  const mergedPhases: Bng3PhaseSummary[] = [];
+  for (const chunk of chunks) {
+    const rowStart = mergedData.length;
+    mergedData.push(...chunk.rows);
+    if (chunk.summary) {
+      mergedPhases.push({
+        ...chunk.summary,
+        row_start: rowStart,
+        row_count: chunk.rows.length,
+        sample_count: chunk.rows.length,
+      });
+    }
+  }
+
+  let dataBySuffix: Record<string, Record<string, number>[]> | undefined;
+  if (mergedPhases.length > 0 && mergedPhases.some((p) => Boolean(p.suffix))) {
+    dataBySuffix = {};
+    for (const phase of mergedPhases) {
+      const key = phase.suffix || '__default__';
+      const start = Math.max(0, phase.row_start);
+      const end = Math.min(mergedData.length, start + Math.max(0, phase.row_count));
+      if (!dataBySuffix[key]) dataBySuffix[key] = [];
+      dataBySuffix[key].push(...mergedData.slice(start, end));
+    }
+  }
+
+  const warnings: string[] = [...(finiteResults.warnings ?? [])];
+  const diagnostics: Bng3Diagnostic[] = [...(finiteResults.diagnostics ?? [])];
+  for (const nfPhase of yieldedNfPhases) {
+    if (nfPhase.results.warnings) {
+      for (const w of nfPhase.results.warnings) {
+        if (!warnings.includes(w)) warnings.push(w);
+      }
+    }
+    if (nfPhase.results.diagnostics) {
+      diagnostics.push(...nfPhase.results.diagnostics);
+    }
+  }
+
+  const lastChunk = chunks[chunks.length - 1];
+  const lastValidTime =
+    lastChunk?.kind === 'nf'
+      ? (lastChunk.results?.lastValidTime ?? finiteResults.lastValidTime ?? null)
+      : (finiteResults.lastValidTime ?? null);
+  const terminalState =
+    lastChunk?.kind === 'nf' && lastChunk.results?.terminalState
+      ? lastChunk.results.terminalState
+      : finiteResults.terminalState;
+
+  const firstTruncatedNf = yieldedNfPhases.find((p) => p.summary.truncated);
+  const truncated = Boolean(finiteResults.truncated || firstTruncatedNf);
+  const truncationReason =
+    finiteResults.truncationReason ?? firstTruncatedNf?.summary.truncation_reason ?? null;
+  const phasesExecuted = Math.max(finiteResults.phasesExecuted ?? 0, mergedPhases.length);
+  const phasesRequested = Math.max(finiteResults.phasesRequested ?? 0, mergedPhases.length);
+  const allNf = chunks.length > 0 && chunks.every((c) => c.kind === 'nf');
+
+  const provenance = finiteResults.provenance
+    ? {
+        ...finiteResults.provenance,
+        ...(allNf && lastChunk?.results?.provenance
+          ? {
+              network_free: true,
+              engine_core: lastChunk.results.provenance.engine_core,
+              solver: lastChunk.results.provenance.solver,
+              xml_bypassed: true,
+            }
+          : {}),
+        truncated,
+        truncation_reason: truncationReason,
+        last_valid_time: lastValidTime,
+        phases_executed: phasesExecuted,
+        phases_requested: phasesRequested,
+      }
+    : undefined;
+
+  return {
+    ...finiteResults,
+    headers,
+    data: mergedData,
+    ...(dataBySuffix ? { dataBySuffix } : {}),
+    phases: mergedPhases,
+    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(diagnostics.length > 0 ? { diagnostics } : {}),
+    lastValidTime,
+    terminalState,
+    truncated,
+    truncationReason,
+    phasesExecuted,
+    phasesRequested,
+    ...(provenance ? { provenance } : {}),
+  };
+}
+
 export async function runFiniteActionsWithSession(
   client: Bng3HostClient,
   sessionHandle: number,
@@ -1190,11 +1355,16 @@ export async function runFiniteActionsWithSession(
     ...(params.maxAgg !== undefined ? { max_agg: params.maxAgg } : {}),
   });
 
+  const yieldedNfPhases: YieldedNfPhaseRecord[] = [];
+
   while (callResult.response.status === 'yield' && callResult.response.yield) {
     const y: ActionYield = callResult.response.yield;
     if (y.status === 'YIELD_NF_PHASE') {
       const nfYield: ActionYieldNfPhase = y;
       const nfClient = await getBng3Client('bng3_nf', loadOptions);
+      // bng3_finite already materializes prior phase terminal concentrations into
+      // nfYield.bngl_source + species_overrides and sets t_start, whereas standalone
+      // bng3_nf rejects `continue: true`. Omit `continue` when handing off that state.
       const nfCall = nfClient.nfRun({
         bngl_source: nfYield.bngl_source,
         source_name: params.sourceName ?? 'inline.bngl',
@@ -1218,17 +1388,54 @@ export async function runFiniteActionsWithSession(
         ...(nfYield.phase_options.max_sim_steps !== undefined
           ? { max_sim_steps: nfYield.phase_options.max_sim_steps }
           : {}),
-        ...(nfYield.phase_options.continue !== undefined
-          ? { continue: nfYield.phase_options.continue }
-          : {}),
       });
 
       const nfResp = nfCall.response;
-      if (!nfResp.ok) {
+      if (
+        !nfResp.ok ||
+        nfResp.status === 'failed' ||
+        nfResp.status === 'unsupported' ||
+        nfResp.status === 'cancelled'
+      ) {
+        try {
+          client.sessionResume({
+            session_handle: sessionHandle,
+            yield_id: nfYield.yield_id,
+            ok: false,
+            completed: false,
+            truncated: false,
+            truncation_reason: null,
+            ...(nfResp.error ? { error: nfResp.error } : {}),
+          });
+        } catch {
+          // Best-effort yield cleanup before propagating NFsim failure.
+        }
         throw new Error(formatBng3HostError(nfResp));
       }
 
+      const nfMapped = mapHostResponseToSimulationResults(nfResp, nfCall.buffers);
       const nfTruncated = Boolean(nfResp.provenance?.truncated);
+      yieldedNfPhases.push({
+        phaseIndex: nfYield.phase_index,
+        summary: {
+          phase_index: nfYield.phase_index,
+          suffix: nfYield.phase_options.suffix ?? '',
+          continue: Boolean(nfYield.phase_options.continue),
+          method: nfYield.phase_options.method ?? 'nf',
+          solver: nfResp.provenance?.engine_core ?? nfResp.provenance?.solver ?? 'nfcore',
+          t_start: nfYield.phase_options.t_start ?? 0,
+          t_end: nfYield.phase_options.t_end,
+          sample_count: nfMapped.data.length,
+          row_start: 0,
+          row_count: nfMapped.data.length,
+          truncated: nfTruncated,
+          truncation_reason: nfTruncated ? (nfResp.provenance?.truncation_reason ?? null) : null,
+          last_valid_time: nfMapped.lastValidTime ?? null,
+          seed: nfResp.provenance?.seed ?? nfYield.phase_options.seed ?? null,
+        },
+        results: nfMapped,
+      });
+
       const { finalObservables, finalSpecies } = buildTerminalStateMaps(nfResp);
       callResult = client.sessionResume({
         session_handle: sessionHandle,
@@ -1286,7 +1493,8 @@ export async function runFiniteActionsWithSession(
 
   const includeFunctions =
     params.includeFunctions ?? (params.phaseOptions?.print_functions === true);
-  return mapHostResponseToSimulationResults(resp, callResult.buffers, { includeFunctions });
+  const finiteResults = mapHostResponseToSimulationResults(resp, callResult.buffers, { includeFunctions });
+  return mergeYieldedNfPhases(finiteResults, yieldedNfPhases);
 }
 
 function hasAuthoredPrintFunctions(bnglSource: string): boolean {

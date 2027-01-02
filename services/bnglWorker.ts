@@ -405,15 +405,26 @@ const runWithPersistentSession = async (
   params: Parameters<typeof runFiniteActionsWithSession>[2],
 ): Promise<Bng3SimulationResults> => {
   // BNG3 session reset actions (resetParameters/resetConcentrations) do not
-  // restore mutated compartment volumes, so compartment overrides must run in
-  // an isolated one-shot session to avoid leaking into subsequent runs.
-  if (overrides.compartmentOverrides && Object.keys(overrides.compartmentOverrides).length > 0) {
+  // restore mutated compartment volumes, and baseline saveConcentrations expands
+  // the network before session_run_actions sees expansion limits (both ignoring
+  // limits / hanging on unbounded models and reusing stale truncated networks
+  // across runs). Isolate those runs in a one-shot session.
+  const hasExpansionLimits =
+    params.maxSpecies !== undefined ||
+    params.maxReactions !== undefined ||
+    params.maxIterations !== undefined ||
+    params.maxAgg !== undefined;
+
+  if (
+    (overrides.compartmentOverrides && Object.keys(overrides.compartmentOverrides).length > 0) ||
+    hasExpansionLimits
+  ) {
     return runFiniteActionsWithBng3({
       bnglSource,
       sourceName,
       ...(overrides.parameterOverrides ? { parameterOverrides: overrides.parameterOverrides } : {}),
       ...(overrides.speciesOverrides ? { speciesOverrides: overrides.speciesOverrides } : {}),
-      compartmentOverrides: overrides.compartmentOverrides,
+      ...(overrides.compartmentOverrides ? { compartmentOverrides: overrides.compartmentOverrides } : {}),
       ...params,
     });
   }
@@ -565,7 +576,9 @@ const serializeError = (error: unknown): SerializedWorkerError => {
 
 // --- Type Guards for Worker Payloads ---
 
-const isSimulateModelPayload = (p: unknown): p is { model: BNGLModel; options: SimulationOptions } => {
+const isSimulateModelPayload = (
+  p: unknown
+): p is { model: BNGLModel; options: SimulationOptions; parameterOverrides?: Record<string, number> } => {
   if (!isRecord(p)) return false;
   return 'model' in p && 'options' in p;
 };
@@ -588,6 +601,14 @@ const isSharedSimulationOutputDescriptor = (value: unknown): value is SharedSimu
     && value.valuesBuffer instanceof SharedArrayBuffer
     && value.completionBuffer instanceof SharedArrayBuffer;
 };
+
+const canWriteResultsToSharedOutput = (
+  results: SimulationResults,
+  descriptor: SharedSimulationOutputDescriptor,
+): boolean =>
+  results.data.length === descriptor.rowCount
+  && results.headers.length === descriptor.columnCount
+  && results.headers.every((header, index) => header === descriptor.headers[index]);
 
 const writeResultsToSharedOutput = (
   results: SimulationResults,
@@ -869,6 +890,10 @@ if (typeof ctx.addEventListener === 'function') {
           if (isSimulateModelPayload(p)) {
             model = p.model;
             options = p.options;
+            if (isRecord(p) && isRecord(p.parameterOverrides)) {
+              parameterOverrides = p.parameterOverrides as Record<string, number>;
+              hasParameterOverrides = Object.keys(parameterOverrides).length > 0;
+            }
           } else if (isSimulateModelIdPayload(p)) {
             const cached = cachedModels.get(p.modelId);
             if (!cached) throw new Error('Cached model not found in worker');
@@ -1084,6 +1109,20 @@ if (typeof ctx.addEventListener === 'function') {
                   ? Boolean(options.print_functions)
                   : mode === 'authored' && phases.some((ph) => ph.print_functions === true);
 
+              const netOpts = (cachedSourceModel ?? model).networkOptions;
+              const effectiveMaxSpecies =
+                options.maxSpecies ??
+                (netOpts?.maxSpecies !== undefined ? Number(netOpts.maxSpecies) : undefined);
+              const effectiveMaxReactions =
+                (options as SimulationOptions & { maxReactions?: number }).maxReactions ??
+                (netOpts?.maxReactions !== undefined ? Number(netOpts.maxReactions) : undefined);
+              const effectiveMaxIterations =
+                options.maxIterations ??
+                (netOpts?.maxIter !== undefined ? Number(netOpts.maxIter) : undefined);
+              const effectiveMaxAgg =
+                (options as SimulationOptions & { maxAgg?: number }).maxAgg ??
+                (netOpts?.maxAgg !== undefined ? Number(netOpts.maxAgg) : undefined);
+
               const actionParams = {
                 sourceName: model.name ?? 'inline.bngl',
                 mode,
@@ -1095,11 +1134,10 @@ if (typeof ctx.addEventListener === 'function') {
                 ...(options.maxFiringEvents !== undefined ? { maxFiringEvents: options.maxFiringEvents } : {}),
                 ...(options.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
                 ...(options.maxSteps !== undefined ? { maxSimSteps: options.maxSteps } : {}),
-                ...(options.maxSpecies !== undefined ? { maxSpecies: options.maxSpecies } : {}),
-                ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
-                ...((options as SimulationOptions & { maxAgg?: number }).maxAgg !== undefined
-                  ? { maxAgg: (options as SimulationOptions & { maxAgg?: number }).maxAgg }
-                  : {}),
+                ...(effectiveMaxSpecies !== undefined ? { maxSpecies: effectiveMaxSpecies } : {}),
+                ...(effectiveMaxReactions !== undefined ? { maxReactions: effectiveMaxReactions } : {}),
+                ...(effectiveMaxIterations !== undefined ? { maxIterations: effectiveMaxIterations } : {}),
+                ...(effectiveMaxAgg !== undefined ? { maxAgg: effectiveMaxAgg } : {}),
               };
 
               const partitioned = partitionModelOverrides(cachedSourceModel ?? model, parameterOverrides);
@@ -1135,7 +1173,7 @@ if (typeof ctx.addEventListener === 'function') {
             );
           })();
 
-          if (sharedOutput) {
+          if (sharedOutput && canWriteResultsToSharedOutput(results, sharedOutput)) {
             writeResultsToSharedOutput(results, sharedOutput);
             const response: WorkerResponse = { id, type: 'simulate_shared_success', payload: { slot: sharedOutput.slot } };
             safePostMessage(response);
@@ -1548,11 +1586,21 @@ if (typeof ctx.addEventListener === 'function') {
           ? p.outputFormat
           : undefined;
         const partitioned = resolvePartitionedWorkerOverrides(p, bnglSource, modelId);
+        const cachedForExport =
+          modelId !== undefined && (!bnglSource || cachedSources.get(modelId) === bnglSource)
+            ? cachedModels.get(modelId)
+            : undefined;
+        const exportNetOpts = cachedForExport?.networkOptions;
         const text = await exportTextWithBng3({
           bnglSource,
           sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
           format,
           ...(outputFormat ? { outputFormat } : {}),
+          ...(exportNetOpts?.maxSpecies !== undefined ? { maxSpecies: Number(exportNetOpts.maxSpecies) } : {}),
+          ...(exportNetOpts?.maxReactions !== undefined ? { maxReactions: Number(exportNetOpts.maxReactions) } : {}),
+          ...(exportNetOpts?.maxIter !== undefined ? { maxIterations: Number(exportNetOpts.maxIter) } : {}),
+          ...(exportNetOpts?.maxAgg !== undefined ? { maxAgg: Number(exportNetOpts.maxAgg) } : {}),
+          ...(exportNetOpts?.maxStoich !== undefined ? { maxStoich: exportNetOpts.maxStoich } : {}),
           ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
           ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
           ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
@@ -1685,9 +1733,16 @@ if (typeof ctx.addEventListener === 'function') {
           // Call service
           const bnglSource = extractBnglSource(p, model);
           if (bnglSource) {
+            const rawOverrides = isRecord(p) && isRecord((p as Record<string, unknown>).parameterOverrides)
+              ? ((p as Record<string, unknown>).parameterOverrides as Record<string, number>)
+              : undefined;
+            const partitioned = partitionModelOverrides(model, rawOverrides);
             const { netText } = await generateNetworkAndExportNetWithBng3({
               bnglSource,
               sourceName: model.name ?? 'inline.bngl',
+              ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+              ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+              ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
               ...(mergedNetworkOptions.maxSpecies !== undefined
                 ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) }
                 : {}),
