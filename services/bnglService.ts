@@ -677,12 +677,14 @@ class BnglService {
     }
     const source = options.bnglSource ?? this.retainedSource;
     const modelId = this.resolveCachedModelIdForSource(options.bnglSource);
+    const parameterOverrides = options.parameterOverrides ?? this.getParameterOverridesForSource(source);
     return this.postMessage<Bng3ParameterScanResults>(
       'bng3_parameter_scan' as WorkerRequest['type'],
       {
         ...options,
         ...(source ? { source } : {}),
         ...(typeof modelId === 'number' ? { modelId } : {}),
+        ...(parameterOverrides ? { parameterOverrides } : {}),
       } as unknown as WorkerRequest['payload'],
       {
         ...requestOptions,
@@ -829,7 +831,14 @@ class BnglService {
 
   public generateNetwork(model: BNGLModel, options?: NetworkGeneratorOptions, requestOptions?: RequestOptions): Promise<BNGLModel> {
     const source = this.resolveModelSource(model);
-    const payload = source !== undefined ? { model, options, source } : { model, options };
+    const inferredOverrides =
+      this.resolveInferredParameterOverrides(model) ?? this.getParameterOverridesForSource(source);
+    const payload = {
+      model,
+      options,
+      ...(source !== undefined ? { source } : {}),
+      ...(inferredOverrides ? { parameterOverrides: inferredOverrides } : {}),
+    };
     return this.postMessage<BNGLModel>(
       'generate_network',
       payload as { model: BNGLModel; options?: NetworkGeneratorOptions },

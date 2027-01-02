@@ -576,7 +576,9 @@ const serializeError = (error: unknown): SerializedWorkerError => {
 
 // --- Type Guards for Worker Payloads ---
 
-const isSimulateModelPayload = (p: unknown): p is { model: BNGLModel; options: SimulationOptions } => {
+const isSimulateModelPayload = (
+  p: unknown
+): p is { model: BNGLModel; options: SimulationOptions; parameterOverrides?: Record<string, number> } => {
   if (!isRecord(p)) return false;
   return 'model' in p && 'options' in p;
 };
@@ -888,6 +890,10 @@ if (typeof ctx.addEventListener === 'function') {
           if (isSimulateModelPayload(p)) {
             model = p.model;
             options = p.options;
+            if (isRecord(p) && isRecord(p.parameterOverrides)) {
+              parameterOverrides = p.parameterOverrides as Record<string, number>;
+              hasParameterOverrides = Object.keys(parameterOverrides).length > 0;
+            }
           } else if (isSimulateModelIdPayload(p)) {
             const cached = cachedModels.get(p.modelId);
             if (!cached) throw new Error('Cached model not found in worker');
@@ -1727,9 +1733,16 @@ if (typeof ctx.addEventListener === 'function') {
           // Call service
           const bnglSource = extractBnglSource(p, model);
           if (bnglSource) {
+            const rawOverrides = isRecord(p) && isRecord((p as Record<string, unknown>).parameterOverrides)
+              ? ((p as Record<string, unknown>).parameterOverrides as Record<string, number>)
+              : undefined;
+            const partitioned = partitionModelOverrides(model, rawOverrides);
             const { netText } = await generateNetworkAndExportNetWithBng3({
               bnglSource,
               sourceName: model.name ?? 'inline.bngl',
+              ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+              ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+              ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
               ...(mergedNetworkOptions.maxSpecies !== undefined
                 ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) }
                 : {}),

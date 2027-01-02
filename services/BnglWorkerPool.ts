@@ -9,7 +9,7 @@ import { BNGLModel, SharedSimulationOutputDescriptor, SimulationOptions, Simulat
 import { toError } from './workerErrorUtils';
 import { materializeSimulationResult, type SimulationResultPayload } from './workerResultTransport';
 import { assertSupportedSolver } from './legacySolverGuard';
-import { getRegisteredModelSource } from './modelSourceRegistry';
+import { getRegisteredModelSource, inferRegisteredModelParameterOverrides } from './modelSourceRegistry';
 
 export interface SharedEnsembleResultsHandle {
     kind: 'shared';
@@ -392,12 +392,18 @@ export class BnglWorkerPool {
         const idx = workerIdx ?? (this.nextWorkerIdx++ % this.workers.length);
         const worker = this.workers[idx];
         const source = getRegisteredModelSource(model);
+        const parameterOverrides = inferRegisteredModelParameterOverrides(model);
         return this.requestOnWorker(
             worker,
             (messageId) => ({
                 id: messageId,
                 type: 'simulate',
-                payload: (source !== undefined ? { model, options, source } : { model, options }) as { model: BNGLModel; options: SimulationOptions }
+                payload: {
+                    model,
+                    options,
+                    ...(source !== undefined ? { source } : {}),
+                    ...(parameterOverrides ? { parameterOverrides } : {}),
+                } as { model: BNGLModel; options: SimulationOptions }
             }),
             'simulate_success',
             'simulate_error',
@@ -428,6 +434,7 @@ export class BnglWorkerPool {
         if (this.workers.length < desiredWorkers) await this.initialize(desiredWorkers);
         const workers = this.workers.slice(0, desiredWorkers);
 
+        const baselineOverrides = inferRegisteredModelParameterOverrides(model);
         return this.withPreparedModels(workers, model, signal, async (modelIds) => {
             const initialWaveCount = Math.min(count, workers.length);
             const initialResults: SimulationResults[] = new Array(initialWaveCount);
@@ -438,7 +445,7 @@ export class BnglWorkerPool {
                         workers[taskIdx],
                         modelIds[taskIdx],
                         { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
-                        undefined,
+                        baselineOverrides,
                         signal,
                     );
                     initialResults[taskIdx] = result;
@@ -502,7 +509,7 @@ export class BnglWorkerPool {
                             worker,
                             modelId,
                             taskOptions,
-                            undefined,
+                            baselineOverrides,
                             signal,
                         );
                         fallbackResults.set(taskIdx, res);
@@ -521,6 +528,7 @@ export class BnglWorkerPool {
                                 completionBuffer: shared.completion.buffer as SharedArrayBuffer
                             },
                             signal,
+                            baselineOverrides,
                         );
                         if (fallback !== undefined) {
                             fallbackResults ??= new Map();
@@ -561,7 +569,7 @@ export class BnglWorkerPool {
                     worker,
                     modelId,
                     { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
-                    undefined,
+                    baselineOverrides,
                     signal,
                 );
                 results[taskIdx] = res;
@@ -590,6 +598,7 @@ export class BnglWorkerPool {
         if (this.workers.length < workerCount) await this.initialize(workerCount);
         const workers = this.workers.slice(0, workerCount);
 
+        const baselineOverrides = inferRegisteredModelParameterOverrides(model);
         return this.withPreparedModels(workers, model, signal, async (modelIds) => {
             const results = new Array<SimulationResults>(overrides.length);
             let nextIndex = 0;
@@ -601,12 +610,15 @@ export class BnglWorkerPool {
                         throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
                     }
                     const jobIndex = nextIndex++;
+                    const effectiveOverrides = baselineOverrides
+                        ? { ...baselineOverrides, ...overrides[jobIndex] }
+                        : overrides[jobIndex];
                     try {
                         results[jobIndex] = await this.simulateCachedOnWorker(
                             worker,
                             modelIds[workerIndex],
                             options,
-                            overrides[jobIndex],
+                            effectiveOverrides,
                             signal,
                         );
                     } catch (err) {
@@ -738,13 +750,19 @@ export class BnglWorkerPool {
         options: SimulationOptions,
         sharedOutput: SharedSimulationOutputDescriptor,
         signal?: AbortSignal,
+        parameterOverrides?: Record<string, number>,
     ): Promise<SimulationResults | undefined> {
         return this.requestOnWorker(
             worker,
             (messageId) => ({
                     id: messageId,
                     type: 'simulate',
-                    payload: { modelId, options, sharedOutput }
+                    payload: {
+                        modelId,
+                        options,
+                        sharedOutput,
+                        ...(parameterOverrides ? { parameterOverrides } : {}),
+                    }
                 }),
             'simulate_shared_success',
             'simulate_error',
