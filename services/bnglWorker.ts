@@ -34,7 +34,9 @@ import {
   generateNetworkWithBng3,
   getBng3Client,
   inspectAndValidateWithBng3,
+  formatSkippedExportActionsWarning,
   normalizeBnglSourceForFiniteOnePhase,
+  stripHostedUnsupportedExportActions,
   parameterScanWithBng3,
   runFiniteActionsWithBng3,
   runFiniteActionsWithSession,
@@ -344,12 +346,17 @@ const runWithPersistentSession = async (
   overrides: PartitionedOverrides,
   params: Parameters<typeof runFiniteActionsWithSession>[2],
 ): Promise<Bng3SimulationResults> => {
+  const { source: hostedSource, skippedActions } = stripHostedUnsupportedExportActions(bnglSource);
   const effectiveSource = params.mode === 'one_phase'
-    ? normalizeBnglSourceForFiniteOnePhase(bnglSource)
-    : bnglSource;
-  const sessionKey = effectiveSource === bnglSource
-    ? String(cachedModelId)
-    : `${cachedModelId}:one_phase`;
+    ? normalizeBnglSourceForFiniteOnePhase(hostedSource)
+    : hostedSource;
+  const sessionKeySuffix = [
+    skippedActions.length > 0 ? 'hosted' : '',
+    effectiveSource !== hostedSource ? 'one_phase' : '',
+  ].filter(Boolean).join(':');
+  const sessionKey = sessionKeySuffix
+    ? `${cachedModelId}:${sessionKeySuffix}`
+    : String(cachedModelId);
 
   let clientSessionId = cachedBng3Sessions.get(sessionKey);
   if (clientSessionId === undefined || !bng3SessionManager.getEntry(clientSessionId)) {
@@ -385,7 +392,12 @@ const runWithPersistentSession = async (
     throw new Error(formatBng3HostError(resetResp));
   }
 
-  return runFiniteActionsWithSession(client, entry.handle, params);
+  const result = await runFiniteActionsWithSession(client, entry.handle, params);
+  if (skippedActions.length > 0) {
+    const warning = formatSkippedExportActionsWarning(skippedActions);
+    result.warnings = result.warnings ? [...result.warnings, warning] : [warning];
+  }
+  return result;
 };
 
 const touchCachedModel = (modelId: number) => {

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { SavedSimulationControls } from '../services/workspace/types';
+import type { SimulationMethodValidationErrors } from './SimulationControls';
 
 export interface SimulationMethodOptionsProps {
   method: 'ode' | 'ssa' | 'pla' | 'psa' | 'nf';
@@ -27,6 +28,7 @@ export interface SimulationMethodOptionsProps {
   setEquilibrate: (value: string) => void;
   nfsimSeed: string;
   setNfsimSeed: (value: string) => void;
+  errors?: Partial<SimulationMethodValidationErrors>;
   emitControlsUpdate: (patch: Partial<SavedSimulationControls>) => void;
 }
 
@@ -56,8 +58,17 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
   setEquilibrate,
   nfsimSeed,
   setNfsimSeed,
+  errors,
   emitControlsUpdate,
 }) => {
+  const errClass = (hasErr: boolean) =>
+    hasErr
+      ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
+      : 'border-slate-200 dark:border-slate-700';
+  const odeErrClass = (hasErr: boolean) =>
+    hasErr
+      ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
+      : 'border-slate-300 dark:border-slate-600';
   if (method === 'ssa') {
     return (
       <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-700 animate-in fade-in slide-in-from-top-2 duration-200">
@@ -96,12 +107,21 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
           <input
             id="sim-ssa-seed"
             type="number"
+            min="0"
+            step="1"
             inputMode="numeric"
             value={ssaSeed}
+            aria-invalid={Boolean(errors?.seedError)}
+            aria-describedby={errors?.seedError ? 'sim-ssa-seed-error' : undefined}
             onChange={(e) => setSsaSeed(e.target.value)}
             placeholder="Random"
-            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.seedError))}`}
           />
+          {errors?.seedError && (
+            <p id="sim-ssa-seed-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {errors.seedError}
+            </p>
+          )}
         </div>
       </div>
     );
@@ -124,12 +144,21 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
           <input
             id="sim-pla-seed"
             type="number"
+            min="0"
+            step="1"
             inputMode="numeric"
             value={plaSeed}
+            aria-invalid={Boolean(errors?.seedError)}
+            aria-describedby={errors?.seedError ? 'sim-pla-seed-error' : undefined}
             onChange={(e) => setPlaSeed(e.target.value)}
             placeholder="Random"
-            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.seedError))}`}
           />
+          {errors?.seedError && (
+            <p id="sim-pla-seed-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {errors.seedError}
+            </p>
+          )}
         </div>
         <div className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/50 p-2 rounded">
           <strong>Note:</strong> PLA uses partitioned tau-leaping for efficient stochastic simulation.
@@ -158,15 +187,24 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
             <input
               id="sim-poplevel"
               type="number"
+              min="1"
+              step="1"
               inputMode="numeric"
               value={poplevel}
+              aria-invalid={Boolean(errors?.poplevelError)}
+              aria-describedby={errors?.poplevelError ? 'sim-poplevel-error' : undefined}
               onChange={(e) => {
                 setPoplevel(e.target.value);
                 emitControlsUpdate({ poplevel: e.target.value });
               }}
               placeholder="100"
-              className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+              className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.poplevelError))}`}
             />
+            {errors?.poplevelError && (
+              <p id="sim-poplevel-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                {errors.poplevelError}
+              </p>
+            )}
           </div>
           <div>
             <label
@@ -179,12 +217,21 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
             <input
               id="sim-psa-seed"
               type="number"
+              min="0"
+              step="1"
               inputMode="numeric"
               value={psaSeed}
+              aria-invalid={Boolean(errors?.seedError)}
+              aria-describedby={errors?.seedError ? 'sim-psa-seed-error' : undefined}
               onChange={(e) => setPsaSeed(e.target.value)}
               placeholder="Random"
-              className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+              className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.seedError))}`}
             />
+            {errors?.seedError && (
+              <p id="sim-psa-seed-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                {errors.seedError}
+              </p>
+            )}
           </div>
         </div>
 
@@ -228,13 +275,20 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
               id="sim-atol"
               type="text"
               value={atol}
+              aria-invalid={Boolean(errors?.atolError)}
+              aria-describedby={errors?.atolError ? 'sim-atol-error' : undefined}
               onChange={(e) => {
                 setAtol(e.target.value);
                 emitControlsUpdate({ atol: e.target.value });
               }}
               placeholder="1e-6"
-              className="w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+              className={`w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${odeErrClass(Boolean(errors?.atolError))}`}
             />
+            {errors?.atolError && (
+              <p id="sim-atol-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                {errors.atolError}
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="sim-rtol" className="text-xs text-slate-600 dark:text-slate-400 mb-1 block">rtol</label>
@@ -242,13 +296,20 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
               id="sim-rtol"
               type="text"
               value={rtol}
+              aria-invalid={Boolean(errors?.rtolError)}
+              aria-describedby={errors?.rtolError ? 'sim-rtol-error' : undefined}
               onChange={(e) => {
                 setRtol(e.target.value);
                 emitControlsUpdate({ rtol: e.target.value });
               }}
               placeholder="1e-3"
-              className="w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+              className={`w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${odeErrClass(Boolean(errors?.rtolError))}`}
             />
+            {errors?.rtolError && (
+              <p id="sim-rtol-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                {errors.rtolError}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -273,15 +334,24 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
           <input
             id="sim-utl"
             type="number"
+            min="1"
+            step="1"
             inputMode="numeric"
             value={utl}
+            aria-invalid={Boolean(errors?.utlError)}
+            aria-describedby={errors?.utlError ? 'sim-utl-error' : undefined}
             onChange={(e) => {
               setUtl(e.target.value);
               emitControlsUpdate({ utl: e.target.value });
             }}
             placeholder="Auto"
-            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.utlError))}`}
           />
+          {errors?.utlError && (
+            <p id="sim-utl-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {errors.utlError}
+            </p>
+          )}
         </div>
         <div>
           <label htmlFor="sim-gml" className="text-xs text-slate-600 dark:text-slate-400 mb-1 block flex items-center gap-1 min-w-0">
@@ -296,15 +366,24 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
           <input
             id="sim-gml"
             type="number"
+            min="1"
+            step="1"
             inputMode="numeric"
             value={gml}
+            aria-invalid={Boolean(errors?.gmlError)}
+            aria-describedby={errors?.gmlError ? 'sim-gml-error' : undefined}
             onChange={(e) => {
               setGml(e.target.value);
               emitControlsUpdate({ gml: e.target.value });
             }}
             placeholder="1000000"
-            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.gmlError))}`}
           />
+          {errors?.gmlError && (
+            <p id="sim-gml-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {errors.gmlError}
+            </p>
+          )}
         </div>
       </div>
 
@@ -322,15 +401,24 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
           <input
             id="sim-equilibrate"
             type="number"
+            min="0"
+            step="any"
             inputMode="decimal"
             value={equilibrate}
+            aria-invalid={Boolean(errors?.equilibrateError)}
+            aria-describedby={errors?.equilibrateError ? 'sim-equilibrate-error' : undefined}
             onChange={(e) => {
               setEquilibrate(e.target.value);
               emitControlsUpdate({ equilibrate: e.target.value });
             }}
             placeholder="0"
-            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.equilibrateError))}`}
           />
+          {errors?.equilibrateError && (
+            <p id="sim-equilibrate-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {errors.equilibrateError}
+            </p>
+          )}
         </div>
         <div>
           <label
@@ -343,12 +431,21 @@ const SimulationMethodOptions: React.FC<SimulationMethodOptionsProps> = ({
           <input
             id="sim-nfsim-seed"
             type="number"
+            min="0"
+            step="1"
             inputMode="numeric"
             value={nfsimSeed}
+            aria-invalid={Boolean(errors?.seedError)}
+            aria-describedby={errors?.seedError ? 'sim-nfsim-seed-error' : undefined}
             onChange={(e) => setNfsimSeed(e.target.value)}
             placeholder="Random"
-            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className={`w-full rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${errClass(Boolean(errors?.seedError))}`}
           />
+          {errors?.seedError && (
+            <p id="sim-nfsim-seed-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {errors.seedError}
+            </p>
+          )}
         </div>
       </div>
 

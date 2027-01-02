@@ -17,6 +17,22 @@ export function formatSimulationErrorMessage(rawMessage: string): string {
     );
   }
 
+  const unsupportedActionMatch = trimmed.match(/Unknown or unsupported in-memory action:\s*([a-z0-9_]+)/i);
+  if (unsupportedActionMatch) {
+    const actionName = unsupportedActionMatch[1];
+    const normalizedAction = actionName.toLowerCase();
+    const alternativeHint =
+      normalizedAction === 'bifurcate'
+        ? ' or use Analysis → Bifurcation Analysis in the right panel.'
+        : normalizedAction === 'parameter_scan'
+          ? ' or use Analysis → Parameter Scan in the right panel.'
+          : '.';
+    return (
+      `Simulation failed: This model includes '${actionName}(...)', which is not supported in browser simulation. ` +
+      `Comment out or remove '${actionName}(...)' in the actions block (prefix it with #) and click Run again${alternativeHint}`
+    );
+  }
+
   return trimmed.startsWith('Simulation failed:') ? trimmed : `Simulation failed: ${trimmed}`;
 }
 

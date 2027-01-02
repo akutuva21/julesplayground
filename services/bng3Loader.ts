@@ -1274,6 +1274,139 @@ const FINITE_ONE_PHASE_STRUCTURAL_LINE = /^\s*(begin|end)\s+(model|actions)\b/i;
 const FINITE_ONE_PHASE_SIMULATE_ACTION =
   /^(\s*)(simulate(?:_ode|_ssa|_pla|_psa|_nf|_nfnext)?)\s*\(/i;
 const FINITE_ONE_PHASE_ANY_ACTION = /^\s*[a-z_][a-z0-9_]*\s*\(/i;
+const HOSTED_SKIPPABLE_EXPORT_ACTION =
+  /^(\s*)(writeMfile|writeMexfile|writeSBML|writeXML|writeMDL|writeModel|writeNetwork|writeFile|writeSSC|visualize)\s*\(/i;
+const RUNNABLE_MODEL_ACTION =
+  /^\s*(generate_network|simulate(?:_ode|_ssa|_pla|_psa|_nf|_nfnext)?|parameter_scan|bifurcate)\s*\(/i;
+
+function countParenDeltaIgnoringStringsAndComments(line: string): number {
+  let delta = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '\\' && (inSingle || inDouble)) {
+      i += 1;
+      continue;
+    }
+    if (!inSingle && !inDouble && ch === '#') {
+      break;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === '(') delta += 1;
+      else if (ch === ')') delta -= 1;
+    }
+  }
+  return delta;
+}
+
+/**
+ * Comments out desktop-only output/export actions (e.g. `writeMfile()`, `visualize()`,
+ * `writeSBML()`, `writeXML()`) in the actions block when the model also contains at
+ * least one runnable network/simulation action. Never strips `readFile(...)`, which
+ * reads external input required for model semantics.
+ */
+export function stripHostedUnsupportedExportActions(bnglSource: string): {
+  source: string;
+  skippedActions: string[];
+} {
+  const lineEnding = bnglSource.includes('\r\n') ? '\r\n' : '\n';
+  const lines = bnglSource.split(/\r?\n/);
+  let inModelSubblock = false;
+  let hasRunnableAction = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const codeOnly = lines[i].replace(/#.*$/, '').trim();
+    if (!codeOnly) continue;
+    if (inModelSubblock) {
+      if (FINITE_ONE_PHASE_MODEL_SUBBLOCK_END.test(codeOnly)) {
+        inModelSubblock = false;
+      }
+      continue;
+    }
+    if (FINITE_ONE_PHASE_MODEL_SUBBLOCK_START.test(codeOnly)) {
+      inModelSubblock = true;
+      continue;
+    }
+    if (FINITE_ONE_PHASE_STRUCTURAL_LINE.test(codeOnly)) {
+      continue;
+    }
+    if (RUNNABLE_MODEL_ACTION.test(codeOnly)) {
+      hasRunnableAction = true;
+      break;
+    }
+  }
+
+  if (!hasRunnableAction) {
+    return { source: bnglSource, skippedActions: [] };
+  }
+
+  inModelSubblock = false;
+  const skippedActions: string[] = [];
+  const skippedSet = new Set<string>();
+  const outLines = lines.slice();
+
+  for (let i = 0; i < outLines.length; i++) {
+    const rawLine = outLines[i];
+    const codeOnly = rawLine.replace(/#.*$/, '').trim();
+    if (!codeOnly) continue;
+
+    if (inModelSubblock) {
+      if (FINITE_ONE_PHASE_MODEL_SUBBLOCK_END.test(codeOnly)) {
+        inModelSubblock = false;
+      }
+      continue;
+    }
+    if (FINITE_ONE_PHASE_MODEL_SUBBLOCK_START.test(codeOnly)) {
+      inModelSubblock = true;
+      continue;
+    }
+    if (FINITE_ONE_PHASE_STRUCTURAL_LINE.test(codeOnly)) {
+      continue;
+    }
+
+    const match = HOSTED_SKIPPABLE_EXPORT_ACTION.exec(rawLine);
+    if (!match) continue;
+
+    const indent = match[1] ?? '';
+    const actionName = match[2];
+    const normalizedKey = actionName.toLowerCase();
+    if (!skippedSet.has(normalizedKey)) {
+      skippedSet.add(normalizedKey);
+      skippedActions.push(`${actionName}(...)`);
+    }
+
+    let parenDepth = countParenDeltaIgnoringStringsAndComments(rawLine);
+    outLines[i] = `${indent}# [hosted-browser skipped] ${rawLine.trimStart()}`;
+    while (parenDepth > 0 && i + 1 < outLines.length) {
+      i += 1;
+      const contLine = outLines[i];
+      parenDepth += countParenDeltaIgnoringStringsAndComments(contLine);
+      outLines[i] = `${indent}# [hosted-browser skipped] ${contLine.trimStart()}`;
+    }
+  }
+
+  if (skippedActions.length === 0) {
+    return { source: bnglSource, skippedActions: [] };
+  }
+
+  return {
+    source: outLines.join(lineEnding),
+    skippedActions,
+  };
+}
+
+export function formatSkippedExportActionsWarning(skippedActions: readonly string[]): string {
+  return `Skipped desktop-only export action${skippedActions.length === 1 ? '' : 's'} (${skippedActions.join(', ')}) in browser mode — use the Export menu in the toolbar to download files.`;
+}
 
 /**
  * Work around an upstream bng3_finite session_run_actions/session_parameter_scan
@@ -1331,9 +1464,10 @@ export async function runFiniteActionsWithBng3(
   loadOptions?: Bng3LoadOptions,
 ): Promise<Bng3SimulationResults> {
   const client = await getBng3Client('bng3_finite', loadOptions);
+  const { source: hostedSource, skippedActions } = stripHostedUnsupportedExportActions(params.bnglSource);
   const effectiveSource = params.mode === 'one_phase'
-    ? normalizeBnglSourceForFiniteOnePhase(params.bnglSource)
-    : params.bnglSource;
+    ? normalizeBnglSourceForFiniteOnePhase(hostedSource)
+    : hostedSource;
   const opened = client.sessionOpen({
     bngl_source: effectiveSource,
     source_name: params.sourceName ?? 'inline.bngl',
@@ -1348,7 +1482,12 @@ export async function runFiniteActionsWithBng3(
 
   const sessionHandle = opened.session_handle;
   try {
-    return await runFiniteActionsWithSession(client, sessionHandle, params, loadOptions);
+    const result = await runFiniteActionsWithSession(client, sessionHandle, params, loadOptions);
+    if (skippedActions.length > 0) {
+      const warning = formatSkippedExportActionsWarning(skippedActions);
+      result.warnings = result.warnings ? [...result.warnings, warning] : [warning];
+    }
+    return result;
   } finally {
     client.releaseHandle(sessionHandle);
   }
@@ -1499,9 +1638,10 @@ export async function parameterScanWithBng3(
   loadOptions?: Bng3LoadOptions,
 ): Promise<Bng3ParameterScanResults> {
   const client = await getBng3Client('bng3_finite', loadOptions);
+  const { source: hostedSource } = stripHostedUnsupportedExportActions(params.bnglSource);
   const effectiveSource = params.mode === 'one_phase'
-    ? normalizeBnglSourceForFiniteOnePhase(params.bnglSource)
-    : params.bnglSource;
+    ? normalizeBnglSourceForFiniteOnePhase(hostedSource)
+    : hostedSource;
   const opened = client.sessionOpen({
     bngl_source: effectiveSource,
     source_name: params.sourceName ?? 'inline.bngl',

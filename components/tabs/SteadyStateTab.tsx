@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
@@ -104,7 +104,75 @@ interface SteadyStateTabProps {
   simulationOptions?: SimulationOptions | null;
 }
 
+const DEFAULT_STEADY_STATE_MAX_TIME = 2000;
+const MAX_STEADY_STATE_TIME = 1e7;
+
+export function resolveSteadyStateDefaults(model: BNGLModel | null): {
+  maxTime: string;
+  tolerance: string;
+} {
+  let authoredMax = 0;
+  const optTEnd = model?.simulationOptions?.t_end;
+  if (typeof optTEnd === 'number' && Number.isFinite(optTEnd) && optTEnd > 0) {
+    authoredMax = Math.max(authoredMax, optTEnd);
+  }
+  for (const phase of model?.simulationPhases ?? []) {
+    if (typeof phase.t_end === 'number' && Number.isFinite(phase.t_end) && phase.t_end > 0) {
+      authoredMax = Math.max(authoredMax, phase.t_end);
+    }
+  }
+  const defaultMaxTime = Math.min(
+    MAX_STEADY_STATE_TIME,
+    Math.max(DEFAULT_STEADY_STATE_MAX_TIME, authoredMax),
+  );
+  return {
+    maxTime: String(defaultMaxTime),
+    tolerance: '1e-6',
+  };
+}
+
+export function validateSteadyStateConfig(raw: {
+  maxTime: string;
+  tolerance: string;
+}): { maxTimeError: string | null; toleranceError: string | null; isValid: boolean } {
+  const trimmedTime = raw.maxTime.trim();
+  const parsedTime = Number(trimmedTime);
+  const maxTimeError =
+    !trimmedTime || !Number.isFinite(parsedTime) || parsedTime <= 0
+      ? 'Enter a positive Max Time (e.g. 2000).'
+      : null;
+
+  const trimmedTol = raw.tolerance.trim();
+  const parsedTol = Number(trimmedTol);
+  const toleranceError =
+    !trimmedTol || !Number.isFinite(parsedTol) || parsedTol <= 0 || parsedTol >= 1
+      ? 'Enter a Tolerance between 0 and 1 (e.g. 1e-6).'
+      : null;
+
+  return {
+    maxTimeError,
+    toleranceError,
+    isValid: maxTimeError === null && toleranceError === null,
+  };
+}
+
 export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, onSimulate, onCancelSimulation, isSimulating, modelSource, simulationOptions }) => {
+  const initialDefaults = resolveSteadyStateDefaults(model);
+  const [maxTimeInput, setMaxTimeInput] = useState(initialDefaults.maxTime);
+  const [toleranceInput, setToleranceInput] = useState(initialDefaults.tolerance);
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
+
+  if (prevModel !== model) {
+    setPrevModel(model);
+    const nextDefaults = resolveSteadyStateDefaults(model);
+    setMaxTimeInput(nextDefaults.maxTime);
+    setToleranceInput(nextDefaults.tolerance);
+  }
+
+  const configValidation = useMemo(
+    () => validateSteadyStateConfig({ maxTime: maxTimeInput, tolerance: toleranceInput }),
+    [maxTimeInput, toleranceInput],
+  );
 
   const finalStateData = useMemo(() => {
     if (!results || !results.data || results.data.length === 0) return null;
@@ -152,16 +220,21 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
   }
 
   const handleRun = () => {
+    if (!configValidation.isValid) return;
     onSimulate({
       method: 'ode',
       solver: 'cvode',
-      t_end: 2000,
+      t_end: Number(maxTimeInput.trim()),
       n_steps: 800,
       steadyState: true,
-      steadyStateTolerance: 1e-6,
+      steadyStateTolerance: Number(toleranceInput.trim()),
       steadyStateWindow: 12,
     });
   };
+
+  const runDisabledReason = !configValidation.isValid
+    ? (configValidation.maxTimeError ?? configValidation.toleranceError ?? 'Enter valid steady-state settings.')
+    : undefined;
 
   const chartHeight = finalStateData
     ? Math.max(320, Math.min(900, finalStateData.data.length * 28 + 80))
@@ -185,17 +258,69 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
         </div>
       )}
 
-      <div className="flex items-center gap-2 shrink-0">
-        <Button onClick={handleRun} disabled={isSimulating}>
-          {isSimulating && <LoadingSpinner className="w-4 h-4 mr-2" />}
-          {isSimulating ? 'Running…' : 'Run to Steady State'}
-        </Button>
-        {isSimulating && (
-          <Button variant="danger" onClick={onCancelSimulation}>
-            Cancel
+      <div className="flex flex-wrap items-end gap-3 shrink-0">
+        <div>
+          <label htmlFor="ss-max-time" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+            Max Time (t_end)
+          </label>
+          <input
+            id="ss-max-time"
+            type="number"
+            min="0"
+            step="any"
+            value={maxTimeInput}
+            aria-invalid={Boolean(configValidation.maxTimeError)}
+            aria-describedby={configValidation.maxTimeError ? 'ss-max-time-error' : undefined}
+            onChange={(e) => setMaxTimeInput(e.target.value)}
+            className={`w-32 px-2.5 py-1.5 text-sm rounded border bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 ${
+              configValidation.maxTimeError
+                ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
+                : 'border-slate-300 dark:border-slate-600'
+            }`}
+          />
+        </div>
+        <div>
+          <label htmlFor="ss-tolerance" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+            Tolerance
+          </label>
+          <input
+            id="ss-tolerance"
+            type="text"
+            value={toleranceInput}
+            aria-invalid={Boolean(configValidation.toleranceError)}
+            aria-describedby={configValidation.toleranceError ? 'ss-tolerance-error' : undefined}
+            onChange={(e) => setToleranceInput(e.target.value)}
+            placeholder="1e-6"
+            className={`w-28 px-2.5 py-1.5 text-sm rounded border bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 ${
+              configValidation.toleranceError
+                ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
+                : 'border-slate-300 dark:border-slate-600'
+            }`}
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            onClick={handleRun}
+            disabled={isSimulating || !configValidation.isValid}
+            title={runDisabledReason}
+          >
+            {isSimulating && <LoadingSpinner className="w-4 h-4 mr-2" />}
+            {isSimulating ? 'Running…' : 'Run to Steady State'}
           </Button>
-        )}
+          {isSimulating && (
+            <Button variant="danger" onClick={onCancelSimulation}>
+              Cancel
+            </Button>
+          )}
+        </div>
       </div>
+
+      {!configValidation.isValid && (
+        <div role="alert" className="text-xs text-red-600 dark:text-red-400 space-y-0.5 shrink-0">
+          {configValidation.maxTimeError && <p id="ss-max-time-error">{configValidation.maxTimeError}</p>}
+          {configValidation.toleranceError && <p id="ss-tolerance-error">{configValidation.toleranceError}</p>}
+        </div>
+      )}
 
       {finalStateData && assessment && (
         <Card className="flex-1 min-h-0 flex flex-col p-4">

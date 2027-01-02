@@ -15,6 +15,100 @@ const SimulationMethodOptions = lazy(() => import('./SimulationMethodOptions'));
 
 // BNG3 rejects larger n_steps values after converting the host input to an integer.
 const MAX_OUTPUT_STEPS = 10_000_000;
+const MAX_STOCHASTIC_SEED = 2_147_483_647;
+
+export interface SimulationMethodValidationErrors {
+  atolError: string | null;
+  rtolError: string | null;
+  poplevelError: string | null;
+  utlError: string | null;
+  gmlError: string | null;
+  equilibrateError: string | null;
+  seedError: string | null;
+  isValid: boolean;
+}
+
+function validateOptionalPositiveNumber(raw: string, label: string, example: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return `${label} must be a positive number (e.g. ${example}).`;
+  }
+  return null;
+}
+
+function validateOptionalPositiveInteger(raw: string, label: string, example: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 1) {
+    return `${label} must be a whole number of at least 1 (e.g. ${example}).`;
+  }
+  return null;
+}
+
+function validateOptionalNonNegativeNumber(raw: string, label: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return `${label} must be 0 or greater.`;
+  }
+  return null;
+}
+
+function validateOptionalSeed(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0 || parsed > MAX_STOCHASTIC_SEED) {
+    return `Seed must be a whole number between 0 and ${MAX_STOCHASTIC_SEED.toLocaleString()}.`;
+  }
+  return null;
+}
+
+export function validateSimulationMethodOptions(
+  method: 'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf',
+  raw: {
+    atol?: string;
+    rtol?: string;
+    poplevel?: string;
+    utl?: string;
+    gml?: string;
+    equilibrate?: string;
+    seed?: string;
+  },
+): SimulationMethodValidationErrors {
+  const atolError = method === 'ode' ? validateOptionalPositiveNumber(raw.atol ?? '', 'atol', '1e-6') : null;
+  const rtolError = method === 'ode' ? validateOptionalPositiveNumber(raw.rtol ?? '', 'rtol', '1e-3') : null;
+  const poplevelError = method === 'psa' ? validateOptionalPositiveInteger(raw.poplevel ?? '', 'Pop Level', '100') : null;
+  const utlError = method === 'nf' ? validateOptionalPositiveInteger(raw.utl ?? '', 'UTL', '100') : null;
+  const gmlError = method === 'nf' ? validateOptionalPositiveInteger(raw.gml ?? '', 'GML', '1000000') : null;
+  const equilibrateError = method === 'nf' ? validateOptionalNonNegativeNumber(raw.equilibrate ?? '', 'Equilibrate') : null;
+  const seedError =
+    method === 'ssa' || method === 'pla' || method === 'psa' || method === 'nf'
+      ? validateOptionalSeed(raw.seed ?? '')
+      : null;
+
+  return {
+    atolError,
+    rtolError,
+    poplevelError,
+    utlError,
+    gmlError,
+    equilibrateError,
+    seedError,
+    isValid:
+      atolError === null &&
+      rtolError === null &&
+      poplevelError === null &&
+      utlError === null &&
+      gmlError === null &&
+      equilibrateError === null &&
+      seedError === null,
+  };
+}
 
 interface SimulationControlsProps {
   onRun: (options: SimulationOptions) => void;
@@ -177,6 +271,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         setUtl('');
         setGml('');
         setEquilibrate('');
+        setSsaSeed('');
+        setPlaSeed('');
+        setPsaSeed('');
+        setNfsimSeed('');
         setPrevMethod(defaultMethod);
       }
       setPrevScopeKey(controlsScopeKey);
@@ -245,6 +343,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     setUtl('');
     setGml('');
     setEquilibrate('');
+    setSsaSeed('');
+    setPlaSeed('');
+    setPsaSeed('');
+    setNfsimSeed('');
     onControlsChange?.(null);
   };
 
@@ -328,10 +430,38 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     };
   }, [showOptions]);
 
+  const activeSeed =
+    method === 'ssa'
+      ? ssaSeed
+      : method === 'pla'
+        ? plaSeed
+        : method === 'psa'
+          ? psaSeed
+          : method === 'nf'
+            ? nfsimSeed
+            : '';
+
   const validation = validateSimulationControlOptions({ tEnd, nSteps });
+  const methodValidation = validateSimulationMethodOptions(method, {
+    atol,
+    rtol,
+    poplevel,
+    utl,
+    gml,
+    equilibrate,
+    seed: activeSeed,
+  });
+  const isAllValid = validation.isValid && methodValidation.isValid;
+
+  const parseOptionalNumber = (raw: string): number | undefined => {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
 
   const handleRun = () => {
-    if (!validation.isValid) {
+    if (!isAllValid) {
       setShowOptions(true);
       return;
     }
@@ -342,8 +472,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     const baseOptions: SimulationOptions = {
       method: method,
       solver: method === 'ode' ? (solver as any) : undefined,
-      atol: atol ? parseFloat(atol) : undefined,
-      rtol: rtol ? parseFloat(rtol) : undefined,
+      atol: method === 'ode' ? parseOptionalNumber(atol) : undefined,
+      rtol: method === 'ode' ? parseOptionalNumber(rtol) : undefined,
       t_end: sanitized.t_end,
       n_steps: sanitized.n_steps,
       includeInfluence: method === 'ssa' ? includeInfluence : undefined,
@@ -355,26 +485,26 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     if (method === 'ssa') {
       onRun({
         ...baseOptions,
-        seed: ssaSeed ? parseInt(ssaSeed) : undefined,
+        seed: parseOptionalNumber(ssaSeed),
       } as any);
     } else if (method === 'pla') {
       onRun({
         ...baseOptions,
-        seed: plaSeed ? parseInt(plaSeed) : undefined,
+        seed: parseOptionalNumber(plaSeed),
       } as any);
     } else if (method === 'psa') {
       onRun({
         ...baseOptions,
-        poplevel: poplevel ? parseInt(poplevel) : 100,
-        seed: psaSeed ? parseInt(psaSeed) : undefined,
+        poplevel: parseOptionalNumber(poplevel) ?? 100,
+        seed: parseOptionalNumber(psaSeed),
       } as any);
     } else if (method === 'nf') {
       onRun({
         ...baseOptions,
-        utl: utl ? parseInt(utl) : undefined,
-        gml: gml ? parseInt(gml) : undefined,
-        equilibrate: equilibrate ? parseFloat(equilibrate) : undefined,
-        seed: nfsimSeed ? parseInt(nfsimSeed) : undefined,
+        utl: parseOptionalNumber(utl),
+        gml: parseOptionalNumber(gml),
+        equilibrate: parseOptionalNumber(equilibrate),
+        seed: parseOptionalNumber(nfsimSeed),
         // Note: verbose logging is handled internally by NFsim services
       } as any);
     } else {
@@ -424,20 +554,20 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         </span>
         <button
           onClick={() => setShowOptions(!showOptions)}
-          title={validation.isValid ? 'Configure simulation options' : 'Simulation options contain invalid values'}
+          title={isAllValid ? 'Configure simulation options' : 'Simulation options contain invalid values'}
           aria-label="Configure simulation options"
           aria-expanded={showOptions}
           aria-haspopup="dialog"
           aria-controls="simulation-options-popover"
           className={`flex items-center gap-1 px-3 py-2 text-sm hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-700 rounded border transition-all ${
-            validation.isValid
+            isAllValid
               ? 'text-slate-700 dark:text-slate-300 border-transparent hover:border-slate-200 dark:border-slate-700 dark:hover:border-slate-600'
               : 'text-red-700 dark:text-red-300 border-red-400 dark:border-red-500 bg-red-50/70 dark:bg-red-950/30'
           }`}
         >
           <SettingsIcon className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="font-medium">Options</span>
-          {!validation.isValid && (
+          {!isAllValid && (
             <span
               className="inline-block w-2 h-2 rounded-full bg-red-500"
               aria-hidden="true"
@@ -583,6 +713,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   setEquilibrate={setEquilibrate}
                   nfsimSeed={nfsimSeed}
                   setNfsimSeed={setNfsimSeed}
+                  errors={methodValidation}
                   emitControlsUpdate={emitControlsUpdate}
                 />
               </Suspense>
