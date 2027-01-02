@@ -660,3 +660,54 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
 - `npm run build:quick && npm run build:verify`: PASS (`119` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-31` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+
+## 2027-01-02
+
+- **Branch / Base**: `perf-ux/daily-opt-2027-01-02` stacked on `perf-ux/daily-opt-2027-01-01` (`1ee61906`, PR `#1258`)
+- **Deduplication**: Avoided every file touched by open `fix/daily-redteam-*` PRs (`#1259`, `#1251`, `#1248`, `#1244`, `#1236`, `#1232`, `#1224`, `#1217`) and recent `fix/live-audit-2027-01-01` / `fix/chaos-audit-2027-01-01` PRs (`#1261`, `#1260`).
+
+### Analysis Tab & Gallery Chunk Splitting (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2027-01-01`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Live Chromium JS transferred opening `Global Sensitivity (Sobol)` (total / non-shared, 5-round median) | 105,737 B / 81,237 B | 37,970 B / 13,528 B | **-67,767 B (-64.1% total) / -67,709 B (-83.3% tab-specific)** |
+| `SobolSensitivityTab-*.js` chunk (raw / gzip, Vite build) | 16.57 kB / 5.28 kB | 11.41 kB / 3.87 kB | **-5.16 kB (-31.1% raw) / -1.41 kB (-26.7% gzip)** |
+| Live Chromium JS transferred opening `Bifurcation Analysis` (total / non-shared, 5-round median) | 83,376 B / 58,876 B | 35,468 B / 11,026 B | **-47,908 B (-57.5% total) / -47,850 B (-81.3% tab-specific)** |
+| `BifurcationTab-*.js` chunk (raw / gzip, Vite build) | 18.17 kB / 5.77 kB | 10.30 kB / 3.73 kB | **-7.87 kB (-43.3% raw) / -2.04 kB (-35.4% gzip)** |
+| Live Chromium JS transferred opening `Local Sensitivity (FIM)` (total / non-shared, 5-round median) | 65,392 B / 40,892 B | 33,928 B / 9,486 B | **-31,464 B (-48.1% total) / -31,406 B (-76.8% tab-specific)** |
+| `FIMTab-*.js` chunk (raw / gzip, Vite build) | 17.90 kB / 5.61 kB | 9.26 kB / 3.42 kB | **-8.64 kB (-48.3% raw) / -2.19 kB (-39.0% gzip)** |
+| Live Chromium JS transferred opening `Models` Gallery (total / non-catalog-data, 5-round median) | 144,531 B / 31,219 B | 135,980 B / 22,668 B | **-8,551 B (-5.9% total) / -8,551 B (-27.4% non-data JS)** |
+| `ExampleGalleryModal-*.js` chunk (raw / gzip, Vite build) | 17.61 kB / 6.38 kB | 14.60 kB / 5.50 kB | **-3.01 kB (-17.1% raw) / -0.88 kB (-13.7% gzip)** |
+| Cold-load `DOMContentLoaded` / `domInteractive` (5-round interleaved median) | 41.83 ms / 27.26 ms | 40.03 ms / 25.87 ms | **-1.80 ms / -1.39 ms (parity)** |
+
+#### Changes
+1. **Lazy-load `SobolResultsView` (`components/tabs/SobolSensitivityTab.tsx`, `components/charts/SobolResultsView.tsx`)**:
+   - Split the post-run Recharts `BarChart`/`Legend`/`ReferenceLine`/`Cell` visualization, S1/ST summary cards, and `ResultsExportControl` + `createStructuredAnalysisResultsExportDescriptor` out of `SobolSensitivityTab` behind `React.lazy` + `Suspense`, deferring `BarChart` (`20.62 kB`), `Legend` (`10.51 kB`), `Symbols` (`4.49 kB`), `ReferenceLine` (`3.73 kB`), `resultsExport` (`21.17 kB`), and `download` (`1.39 kB`) until Sobol analysis finishes.
+   - Memoized top-3 `S1` and `ST - S1` rankings (`useMemo`) instead of re-sorting on every render, disabled bar animation (`isAnimationActive={false}`), and added a theme-aware `SobolTooltip`.
+2. **Lazy-load `BifurcationResultsView` (`components/tabs/BifurcationTab.tsx`, `components/charts/BifurcationResultsView.tsx`)**:
+   - Split the post-run Recharts `ScatterChart`/`Scatter`, bifurcation chips, attribution card, and `ResultsExportControl` + `resultsExport`/`toCsvTable` descriptor builder behind `React.lazy` + `Suspense`, deferring `resultsExport` (`21.17 kB`), `Scatter` (`11.52 kB`), `Symbols` (`4.49 kB`), `download` (`1.39 kB`), `chartStyle`, and `ScatterChart` until continuation completes.
+   - Replaced the `any` catch and scatter-click annotations with strict `unknown` narrowing.
+3. **Lazy-load `FIMResultsView` (`components/tabs/FIMTab.tsx`, `components/charts/FIMResultsView.tsx`)**:
+   - Split the post-run FIM summary grid, eigenvalue `LineChart`, identifiability table, collapsible `FIMHeatmap` cards, and `ResultsExportControl` + `resultsExport` behind `React.lazy` + `Suspense`, deferring `resultsExport` (`21.17 kB`), `download` (`1.39 kB`), `FIMHeatmap`, and the chart/results UI until FIM completes.
+4. **Lazy-load `ExampleGalleryBioModelsPanel` (`components/ExampleGalleryModal.tsx`, `components/ExampleGalleryBioModelsPanel.tsx`)**:
+   - Moved the hidden `BioModels Repository` tab panel (`BioModelsSearch` + `fetchBioModelsSbml` from `bioModelsImport`, `5.47 kB`) behind `React.lazy` + `Suspense`, cutting initial non-catalog-data JS transferred when opening the Models Gallery by `-27.4%` (`-8.55 kB`).
+
+### Playwright UX, Dark-Mode Tooltips & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across light & dark `1440x900` & `1280x720` interactive views) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[serious] color-contrast` in post-run `SobolSensitivityTab` (`text-amber-600` `#e17100` on `#ffffff` `3.19:1`; `text-slate-500` `#62748e` on `bg-slate-100` `#f1f5f9` `4.34:1`; duplicate dark bg/border classes) | 2 axe violations (`1440x900` & `1280x720`) | **0** | Raised observable & S1 value foregrounds to `text-amber-800 dark:text-amber-300`, evaluation pill & ST deltas to `text-slate-700 dark:text-slate-200`/`dark:text-slate-300`, and switched axes/grid to theme-aware `currentColor` (`components/charts/SobolResultsView.tsx`, `components/tabs/SobolSensitivityTab.tsx`). |
+| `[serious] label-content-name-mismatch` (WCAG 2.5.3) in `ExampleGalleryModal` (`aria-label="Load Mitra 2019 (fceri gamma2)"` vs visible `"Load Model"`; `Clear & browse categories` vs `aria-label="Clear semantic search results..."`; category buttons missing `type="button"` / `aria-pressed`) | 2 axe violations per gallery view (`light` & `dark`) | **0** | Aligned card button `aria-label` to `Load Model: <title>` (and `Loading... <title>` while loading), aligned clear button to `Clear & browse categories — clear semantic search results`, added `type="button"` + `aria-pressed` on category pills, and added `role="alert"` + dark contrast on BioModels import errors (`components/ExampleGalleryModal.tsx`, `components/ExampleGalleryBioModelsPanel.tsx`). |
+| Unreadable dark-mode Recharts `<Tooltip>` in `FIMTab` and `BifurcationTab` (inherited `slate-200` `oklch(0.929 ...)` label on default `rgb(255,255,255)` tooltip background, `~1.25:1` contrast) + light-only `text-green-600`/`text-red-600`/`text-orange-600` badges in `FIMTab` | `rgb(255,255,255)` bg + `slate-200` text in dark mode | **`bg-slate-800/95` + `text-slate-100` (`~13.5:1`) verified live in Chromium** | Added custom theme-aware `FIMEigenvalueTooltip` and `BifurcationTooltip` (`bg-white/95 dark:bg-slate-800/95 text-slate-800 dark:text-slate-100`), upgraded FIM KPI/identifiability badges to `text-green-700`/`text-red-700`/`text-orange-700` (`dark:*-300`) (`components/charts/FIMResultsView.tsx`, `components/charts/BifurcationResultsView.tsx`). |
+| Post-fix live Playwright + axe + dark-tooltip verification matrix (`light` & `dark` × `1440x900` & `1280x720`) | 4+ axe violations & 2 unreadable dark tooltips | **4/4 PASS (0 axe violations / 0 console or page errors / 0 overflow; 3/3 dark tooltips verified)** | Verified live across `ExampleGalleryModal` (Examples + BioModels tabs), post-run `SobolSensitivityTab`, post-run `FIMTab`, and post-run `BifurcationTab`. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 9 modified/created `.ts`/`.tsx` files: PASS (0 errors, 0 warnings)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 120`, `types: 144 -> 143`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`138/138` files, `1202/1202` tests, including `tests/ui/PerfUx20270102.spec.tsx`, `tests/ui/ExampleGalleryModal.spec.tsx`, `tests/ui/FIMTabHeatmap.spec.tsx`, and `tests/ui/LiveAuditValidationAndAbort.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.7s`)
+- `npm run build:quick && npm run build:verify`: PASS (`123` dist JS chunks, `7` BNG3 WASM artifacts, 0 legacy modules/WASMs, 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2027-01-01` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
