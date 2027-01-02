@@ -1,14 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useMemo } from 'react';
 import { Modal } from './ui/Modal';
 import { Card } from './ui/Card';
 import { Input } from './ui/Input';
 import { SearchIcon } from './icons/SearchIcon';
 import { SemanticSearchInput, SearchResult } from './SemanticSearchInput';
-import { BioModelsSearch } from './BioModelsSearch';
 import { Tabs, TabList, Tab, TabPanels, TabPanel } from './ui/Tabs';
 import { getManifestDebugInfo, loadModelCode } from '../services/modelLoader';
-import { fetchBioModelsSbml } from '../services/bioModelsImport';
 import { loadModelCatalog, type CatalogCategory, type CatalogExample } from '../services/modelCatalog';
+
+const LazyExampleGalleryBioModelsPanel = lazy(() => import('./ExampleGalleryBioModelsPanel'));
 
 // Helper to convert model names to Title Case
 // Handles special acronyms like MAPK, EGFR, AMPK, SIR, etc.
@@ -138,15 +138,13 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
   const [isCatalogLoading, setIsCatalogLoading] = useState(isOpen);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [modelLoadError, setModelLoadError] = useState<string | null>(null);
-  const [bioModelsImportError, setBioModelsImportError] = useState<string | null>(null);
-  const [bioModelsLoadingId, setBioModelsLoadingId] = useState<string | null>(null);
 
   const currentCategory = useMemo(() => {
     return categories.find(cat => cat.id === selectedCategory) || categories[0];
   }, [categories, selectedCategory]);
 
   // Debug: Log model counts in dev mode
-  if ((import.meta as any)?.env?.DEV) {
+  if ((import.meta as { env?: { DEV?: boolean } })?.env?.DEV) {
     console.log('[ExampleGalleryModal] Total RuleHub gallery models:', allModels.length);
     console.log('[ExampleGalleryModal] Models after category filtering:', allModels.length);
     console.log('[ExampleGalleryModal] Total category count:', categories.reduce((sum, cat) => sum + cat.models.length, 0));
@@ -265,8 +263,6 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
     setSemanticQuery('');
     setSemanticResults(null);
     setModelLoadError(null);
-    setBioModelsImportError(null);
-    setBioModelsLoadingId(null);
     if (isOpen) {
       setIsCatalogLoading(true);
       setCatalogError(null);
@@ -315,7 +311,7 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
     <Modal isOpen={isOpen} onClose={onClose} title="BNGL Models" size="3xl">
       <div className="flex flex-col">
         <Tabs>
-          <div className="px-1 border-b border-slate-200 dark:border-slate-700 dark:border-slate-700">
+          <div className="px-1 border-b border-slate-200 dark:border-slate-700">
             <TabList>
               <Tab>Example Gallery</Tab>
               <Tab>BioModels Repository</Tab>
@@ -363,9 +359,10 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                           : 'No matching models found'}
                     </span>
                     <button
+                      type="button"
                       onClick={handleClearSemanticSearch}
                       className="text-xs text-primary hover:underline"
-                      aria-label="Clear semantic search results and browse categories"
+                      aria-label="Clear & browse categories — clear semantic search results"
                     >
                       Clear &amp; browse categories
                     </button>
@@ -403,7 +400,9 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                   <div className="flex flex-wrap gap-2 mb-6 border-b border-stone-200 dark:border-slate-700 pb-4">
                     {categories.map(category => (
                       <button
+                        type="button"
                         key={category.id}
+                        aria-pressed={selectedCategory === category.id}
                         onClick={() => setSelectedCategory(category.id)}
                         className={`px-4 py-2 text-sm font-medium rounded-t-md transition-colors ${selectedCategory === category.id
                             ? 'bg-primary text-white'
@@ -480,8 +479,14 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                         void handleLoadExample(example);
                       }}
                       disabled={loadingId === example.id}
-                      aria-label={variantLabel ? `Load ${displayTitle} (${variantLabel})` : `Load ${displayTitle}`}
-                      className="mt-3 w-full text-center px-4 py-2 text-sm font-semibold bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-md transition-colors text-slate-800 dark:text-slate-100 disabled:opacity-50 disabled:cursor-wait"
+                      aria-label={
+                        loadingId === example.id
+                          ? `Loading... ${displayTitle}`
+                          : variantLabel
+                            ? `Load Model: ${displayTitle} (${variantLabel})`
+                            : `Load Model: ${displayTitle}`
+                      }
+                      className="mt-3 w-full text-center px-4 py-2 text-sm font-semibold bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-md transition-colors text-slate-800 dark:text-slate-100 disabled:opacity-50 disabled:cursor-wait"
                     >
                       {loadingId === example.id ? 'Loading...' : 'Load Model'}
                     </button>
@@ -509,45 +514,19 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
             </TabPanel>
 
             <TabPanel className="py-4 px-1">
-              <div className="mb-4">
-                <h3 className="text-lg font-medium text-slate-800 dark:text-slate-100 mb-2">BioModels Repository</h3>
-                <p className="text-sm text-slate-600 dark:text-slate-300 mb-4">
-                  Search and import public models directly from the BioModels repository (SBML format).
-                </p>
-                <div className="p-4 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-900/40 rounded-md border border-slate-100 dark:border-slate-700">
-                  <BioModelsSearch onImportById={async (id) => {
-                    if (bioModelsLoadingId) return;
-
-                    setBioModelsImportError(null);
-                    setBioModelsLoadingId(id);
-                    try {
-                      const { normalizedId, sbmlText } = await fetchBioModelsSbml(id);
-                      const file = new File([sbmlText], `${normalizedId}.xml`, { type: 'application/xml' });
-                      if (onImportSBML) {
-                        await onImportSBML(file);
-                      } else {
-                        onSelect(sbmlText, normalizedId, normalizedId);
-                      }
-                      onClose();
-                    } catch (e) {
-                      console.warn('BioModels quick import failed', e);
-                      setBioModelsImportError(e instanceof Error ? e.message : String(e));
-                    } finally {
-                      setBioModelsLoadingId(null);
-                    }
-                  }} />
-                  {bioModelsLoadingId && (
-                    <div className="mt-3 text-sm text-slate-600 dark:text-slate-300">
-                      Importing {bioModelsLoadingId}...
-                    </div>
-                  )}
-                  {bioModelsImportError && (
-                    <div className="mt-3 text-sm text-red-600">
-                      {bioModelsImportError}
-                    </div>
-                  )}
-                </div>
-              </div>
+              <Suspense
+                fallback={(
+                  <div className="p-4 text-sm text-slate-600 dark:text-slate-300">
+                    Loading BioModels repository search…
+                  </div>
+                )}
+              >
+                <LazyExampleGalleryBioModelsPanel
+                  onImportSBML={onImportSBML}
+                  onSelect={onSelect}
+                  onClose={onClose}
+                />
+              </Suspense>
             </TabPanel>
           </TabPanels>
         </Tabs>
