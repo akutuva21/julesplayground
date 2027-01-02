@@ -1,45 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { BNGLModel } from '../../types';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
-import {
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-} from 'recharts';
-import { formatValue } from '../../src/utils/formatValue';
 import { toggleArrayMember } from '../../services/collections';
-import { FIMHeatmap } from '../FIMHeatmap';
-import { ResultsExportControl } from '../ResultsExportDialog';
-import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
+import type { Bng3FimResult } from '../charts/FIMResultsView';
+
+const LazyFIMResultsView = lazy(() => import('../charts/FIMResultsView'));
 
 interface FIMTabProps {
   model: BNGLModel | null;
   bnglText?: string;
-}
-
-interface Bng3FimResult {
-  paramNames: string[];
-  rank: number;
-  conditionNumber: number;
-  regularizedConditionNumber?: number;
-  determinant?: number;
-  eigenvalues: number[];
-  paramStdErrors: (number | null)[];
-  settings: { logarithmicParameters: boolean; simulation: { method: string; t_end: number; n_steps: number } };
-  identifiableParams: string[];
-  unidentifiableParams: string[];
-  nullspaceDim: number;
-  fisherMatrix?: number[][];
-  correlationMatrix?: number[][];
-  covarianceMatrix?: number[][];
-  vif?: number[];
 }
 
 function isSquareMatrix(value: unknown, size: number): value is number[][] {
@@ -51,20 +23,6 @@ function isSquareMatrix(value: unknown, size: number): value is number[][] {
   );
 }
 
-function downloadSquareMatrixCsv(matrix: number[][], paramNames: string[], filename: string): void {
-  const header = ['Parameter', ...paramNames].join(',');
-  const rows = matrix.map((row, idx) =>
-    [paramNames[idx] ?? `p${idx}`, ...row.map((v) => (Number.isFinite(v) ? String(v) : ''))].join(','),
-  );
-  const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
 export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
   const parameterNames = useMemo(() => (model ? Object.keys(model.parameters) : []), [model]);
   const [selected, setSelected] = useState<string[]>(() => []);
@@ -74,8 +32,6 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
   const abortControllerRef = useRef<AbortController | null>(null);
   const runGenerationRef = useRef(0);
   const [useLogParams, setUseLogParams] = useState(true);
-  const [showCorrelationHeatmap, setShowCorrelationHeatmap] = useState(true);
-  const [showFIMHeatmap, setShowFIMHeatmap] = useState(false);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [analysisConfig, setAnalysisConfig] = useState<{ method: 'ode' | 'ssa'; t_end: number; n_steps: number }>(() => {
     const simOpts = model?.simulationOptions;
@@ -281,44 +237,6 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
     };
   }, [parameterNames, paramRuleMap, selected]);
 
-  const exportDescriptor = useMemo(() => {
-    if (!result) return null;
-    const rows = result.paramNames.map((name, idx) => ({
-      parameter: name,
-      nominal_value: model?.parameters[name] ?? null,
-      cramer_rao_std_error: result.paramStdErrors[idx] ?? null,
-      identifiable: result.unidentifiableParams.includes(name) ? false : result.identifiableParams.includes(name) || null,
-    }));
-    const headers = ['parameter', 'nominal_value', 'cramer_rao_std_error', 'identifiable'];
-    return createStructuredAnalysisResultsExportDescriptor({
-      analysisType: 'Fisher information matrix analysis',
-      filenamePrefix: 'fim',
-      result,
-      resultFileName: 'fim-result',
-      resultLabel: 'BNG3 FIM eigen-spectrum and parameter identifiability',
-      resultDescription: 'Fisher Information Matrix eigenvalues, condition numbers, Cramer-Rao standard errors, and identifiability status.',
-      modelSource: completedModelSource,
-      settings: {
-        selectedParameters: result.paramNames,
-        ...result.settings,
-      },
-      fullTable: {
-        path: 'data/fim-parameters.csv',
-        label: 'Parameter identifiability and standard errors',
-        description: 'Per-parameter nominal values, Cramer-Rao standard errors, and identifiability classification.',
-        rows,
-        headers,
-      },
-      currentTable: {
-        path: 'data/current-view.csv',
-        label: 'Current FIM summary',
-        description: 'Per-parameter summary table.',
-        rows,
-        headers,
-      },
-    });
-  }, [completedModelSource, model, result]);
-
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-indigo-400/60 bg-gradient-to-r from-slate-900 via-indigo-900 to-slate-800 text-indigo-50 shadow-lg">
@@ -404,15 +322,15 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
                 </label>
               ))}
             </div>
-            <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">Selected: {selected.length} / {parameterNames.length}</div>
+            <div className="mt-2 text-xs text-slate-600 dark:text-slate-300">Selected: {selected.length} / {parameterNames.length}</div>
           </div>
           <div className="flex flex-col gap-3">
-            <div className="text-sm text-slate-600 dark:text-slate-400">
+            <div className="text-sm text-slate-600 dark:text-slate-300">
               Compute the Fisher Information Matrix (FIM) inside BNG3 across all simulated time points and observables.
             </div>
             <label className="mt-2 flex items-center gap-2 text-sm">
               <input type="checkbox" checked={useLogParams} onChange={(e) => setUseLogParams(e.target.checked)} />
-              <span className="text-sm text-slate-600 dark:text-slate-400">Use log-parameter sensitivities (d/d ln p)</span>
+              <span className="text-sm text-slate-600 dark:text-slate-300">Use log-parameter sensitivities (d/d ln p)</span>
             </label>
             <div className="flex gap-2">
               <Button onClick={() => void handleCompute()} disabled={isComputing || !model || selected.length === 0}>
@@ -420,175 +338,25 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
               </Button>
               {isComputing && <Button variant="danger" onClick={handleCancel}>Cancel</Button>}
             </div>
-            {error && <div className="text-sm text-red-600" role="alert">{error}</div>}
+            {error && <div className="text-sm text-red-700 dark:text-red-300" role="alert">{error}</div>}
           </div>
         </div>
       </Card>
 
       {result && (
-        <Card className="space-y-4">
-          <div className="flex items-start justify-between">
-            <div>
-              <h3 className="text-lg font-semibold">BNG3 FIM Results</h3>
-              <div className="text-sm text-slate-600 dark:text-slate-400">
-                Rank: <strong>{result.rank}</strong> / {result.paramNames.length} · Nullspace Dim: <strong>{result.nullspaceDim}</strong>
-                {result.determinant !== undefined && ` · Determinant: ${formatValue(result.determinant)}`}
-              </div>
-            </div>
-            {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-slate-50 dark:bg-slate-800 rounded p-3">
-              <div className="text-2xl font-bold text-red-600 dark:text-red-400">{result.unidentifiableParams.length}</div>
-              <div className="text-xs text-gray-600 dark:text-gray-400 uppercase">Zero sensitivity</div>
-            </div>
-            <div className="bg-slate-50 dark:bg-slate-800 rounded p-3">
-              <div className="text-2xl font-bold text-green-600 dark:text-green-400">{result.identifiableParams.length}</div>
-              <div className="text-xs text-gray-600 dark:text-gray-400 uppercase">Identifiable</div>
-            </div>
-            <div className="bg-slate-50 dark:bg-slate-800 rounded p-3">
-              <div className="text-2xl font-bold text-orange-600 dark:text-orange-400">{formatValue(result.conditionNumber)}</div>
-              <div className="text-xs text-gray-600 dark:text-gray-400 uppercase">Condition Number</div>
-            </div>
-            <div className="bg-slate-50 dark:bg-slate-800 rounded p-3">
-              <div className="text-2xl font-bold text-purple-600 dark:text-purple-400">
-                {result.regularizedConditionNumber !== undefined ? formatValue(result.regularizedConditionNumber) : '—'}
-              </div>
-              <div className="text-xs text-gray-600 dark:text-gray-400 uppercase">Reg. Condition #</div>
-            </div>
-          </div>
-
-          {result.eigenvalues.length > 0 && (
-            <div>
-              <p className="text-sm font-medium text-gray-700 dark:text-slate-300 mb-2">FIM Eigenvalue Spectrum</p>
-              <div className="text-slate-700 dark:text-slate-200" style={{ width: '100%', height: 150 }}>
-                <ResponsiveContainer>
-                  <LineChart
-                    data={result.eigenvalues.map((ev, i) => ({ index: i + 1, eigenvalue: ev }))}
-                    margin={{ top: 5, right: 15, left: 10, bottom: 5 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.25)" />
-                    <XAxis dataKey="index" stroke="currentColor" tick={{ fontSize: 10, fill: 'currentColor' }} />
-                    <YAxis stroke="currentColor" tick={{ fontSize: 10, fill: 'currentColor' }} tickFormatter={(v) => Number(v).toExponential(1)} />
-                    <Tooltip formatter={(value: any) => [Number(value).toExponential(3), 'Eigenvalue']} labelFormatter={(label) => `Index ${label}`} />
-                    <Line type="monotone" dataKey="eigenvalue" stroke="#7c3aed" strokeWidth={2} dot={{ r: 3 }} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+        <Suspense
+          fallback={(
+            <Card className="p-6 flex items-center justify-center min-h-[240px] text-sm text-slate-600 dark:text-slate-300">
+              Loading FIM results…
+            </Card>
           )}
-
-          {result.rank < result.paramNames.length && (
-            <p className="text-sm text-amber-700 dark:text-amber-300">
-              Rank deficient. Individual estimates may be confounded. Unresolved entries have no reported standard error.
-            </p>
-          )}
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-700">
-                  <th scope="col" className="px-2 py-1 text-left">Parameter</th>
-                  <th scope="col" className="px-2 py-1 text-left">Nominal Value</th>
-                  <th scope="col" className="px-2 py-1 text-left">Std error ({result.settings.logarithmicParameters ? 'ln p' : 'p'})</th>
-                  <th scope="col" className="px-2 py-1 text-left">Identifiable</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.paramNames.map((name, idx) => {
-                  const val = model?.parameters[name] ?? 0;
-                  const se = result.paramStdErrors[idx];
-                  const isIdent = result.identifiableParams.includes(name);
-                  return (
-                    <tr key={name} className="border-t border-slate-100 dark:border-slate-800">
-                      <td className="px-2 py-1 font-mono text-xs">{name}</td>
-                      <td className="px-2 py-1 font-mono text-xs">{val.toExponential(3)}</td>
-                      <td className="px-2 py-1 font-mono text-xs">{typeof se === 'number' && Number.isFinite(se) ? se.toExponential(3) : '—'}</td>
-                      <td className="px-2 py-1 text-xs font-medium">
-                        {isIdent ? <span className="text-green-600">✓ Yes</span> : result.unidentifiableParams.includes(name) ? <span className="text-red-600">✗ No</span> : <span>Unresolved</span>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-
-      {result?.correlationMatrix && (
-        <Card className="space-y-3">
-          <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
-            <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/70">
-              <button
-                type="button"
-                onClick={() => setShowCorrelationHeatmap((prev) => !prev)}
-                aria-expanded={showCorrelationHeatmap}
-                aria-controls="fim-correlation-heatmap-panel"
-                className="flex items-center gap-2 text-left font-semibold text-slate-800 dark:text-slate-100"
-              >
-                <span>Parameter Correlation Matrix (heatmap)</span>
-                <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                  {showCorrelationHeatmap ? '▾' : '▸'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => downloadSquareMatrixCsv(result.correlationMatrix!, result.paramNames, 'fim-correlation-matrix.csv')}
-                className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-              >
-                Export CSV
-              </button>
-            </div>
-            {showCorrelationHeatmap && (
-              <div id="fim-correlation-heatmap-panel" className="p-4 overflow-x-auto bg-white dark:bg-slate-900">
-                <FIMHeatmap
-                  correlations={result.correlationMatrix}
-                  paramNames={result.paramNames}
-                  ariaLabel="Parameter correlation matrix heatmap"
-                />
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-
-      {result?.fisherMatrix && (
-        <Card className="space-y-3">
-          <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
-            <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/70">
-              <button
-                type="button"
-                onClick={() => setShowFIMHeatmap((prev) => !prev)}
-                aria-expanded={showFIMHeatmap}
-                aria-controls="fim-matrix-heatmap-panel"
-                className="flex items-center gap-2 text-left font-semibold text-slate-800 dark:text-slate-100"
-              >
-                <span>Fisher Information Matrix (heatmap)</span>
-                <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                  {showFIMHeatmap ? '▾' : '▸'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => downloadSquareMatrixCsv(result.fisherMatrix!, result.paramNames, 'fim-matrix.csv')}
-                className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-              >
-                Export CSV
-              </button>
-            </div>
-            {showFIMHeatmap && (
-              <div id="fim-matrix-heatmap-panel" className="p-4 overflow-x-auto bg-white dark:bg-slate-900">
-                <FIMHeatmap
-                  correlations={result.fisherMatrix}
-                  paramNames={result.paramNames}
-                  ariaLabel="Fisher Information Matrix heatmap"
-                  normalizeScale
-                />
-              </div>
-            )}
-          </div>
-        </Card>
+        >
+          <LazyFIMResultsView
+            result={result}
+            modelParameters={model?.parameters ?? {}}
+            completedModelSource={completedModelSource}
+          />
+        </Suspense>
       )}
     </div>
   );
