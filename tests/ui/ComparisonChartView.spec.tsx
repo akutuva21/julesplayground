@@ -2,6 +2,8 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ComparisonPanel } from '../../components/ComparisonPanel';
+import type { ResultsExportDescriptor } from '../../services/resultsExport';
 import { TimeSeriesChart } from '../../components/charts/TimeSeriesChart';
 
 interface ChartProps {
@@ -59,4 +61,53 @@ it('scales log Y to positive samples of visible series, including after isolatio
   expect(screen.getByTestId('y').textContent).toBe('-3,2');
   rerender(<TimeSeriesChart data={data} series={series} visibleSeries={new Set(['Product'])} />);
   expect(screen.getByTestId('y').textContent).toBe('1,2');
+});
+
+const trajectory = {
+  headers: ['time', 'Free'],
+  data: [0, 1, 10, 100].map(time => ({ time, Free: 100 - time })),
+};
+vi.mock('../../services/bnglService', () => ({
+  bnglService: { simulateWithSourceOverrides: async () => trajectory },
+}));
+
+let descriptor: ResultsExportDescriptor;
+vi.mock('../../components/ResultsExportDialog', () => ({
+  ResultsExportControl: (props: { descriptor: ResultsExportDescriptor }) => {
+    descriptor = props.descriptor;
+    return null;
+  },
+}));
+
+async function times(scope: 'currentView' | 'fullResult' = 'currentView') {
+  const artifact = descriptor[scope]!.artifacts.find(({ id }) =>
+    id === (scope === 'currentView' ? 'current-view-table' : 'analysis-table'))!;
+  const [file] = await artifact.build('csv');
+  return String(file.content).trim().split('\n').slice(1).map(row => Number(row.split(',')[0]));
+}
+
+it('exports the What-If X range in original time units without trimming the full table', async () => {
+  render(<ComparisonPanel
+    model={{
+      name: 'Binding', parameters: { kf: 1 }, species: [], moleculeTypes: [], reactions: [], reactionRules: [],
+      observables: [{ name: 'Free', type: 'Molecules', pattern: 'A()' }],
+    }}
+    baseResults={trajectory}
+    bnglText="begin model\nend model"
+    simulationOptions={{ method: 'ode', t_end: 100, n_steps: 3 }}
+  />);
+  fireEvent.change(screen.getByLabelText('Parameter to modify'), { target: { value: 'kf' } });
+  fireEvent.click(screen.getByText('Compare'));
+  await screen.findByText('Base Model');
+  drag(0, 1);
+  expect(await times()).toEqual([0, 1]);
+  fireEvent.click(screen.getByLabelText(/Switch X-axis/));
+  expect(await times()).toEqual([1, 10, 100]);
+  drag(2, 1);
+  expect(await times()).toEqual([10, 100]);
+  expect(await times('fullResult')).toEqual([0, 1, 10, 100]);
+  fireEvent.click(screen.getByText('Reset View'));
+  expect(await times()).toEqual([1, 10, 100]);
+  fireEvent.click(screen.getByLabelText(/Switch X-axis/));
+  expect(await times()).toEqual([0, 1, 10, 100]);
 });

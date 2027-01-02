@@ -23,7 +23,14 @@ export interface TimeSeriesSeries {
   dot?: boolean;
 }
 
+export interface ChartXView {
+  scale: 'linear' | 'log';
+  /** Inclusive bounds in the chart's axis coordinates. */
+  domain?: [number, number];
+}
+
 interface TimeSeriesChartProps {
+  onXViewChange?: (view: ChartXView) => void;
   data: any[];
   series: TimeSeriesSeries[];
   visibleSeries?: Set<string>;
@@ -105,6 +112,7 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
   data,
   series,
   visibleSeries,
+  onXViewChange,
   onSeriesToggle,
   onSeriesIsolate,
   xAxisLabel = 'Time',
@@ -251,6 +259,10 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     if (!hasValidValues) return undefined;
     return [valMin, valMax];
   }, [currentDomain, xAxisDomain, xAxisScale, data, xAxisKey, plotData, displayXKey]);
+
+  React.useEffect(() => {
+    onXViewChange?.({ scale: xAxisScale, domain: effectiveXAxisDomain });
+  }, [onXViewChange, xAxisScale, effectiveXAxisDomain]);
 
   const xTicks = useMemo(() => {
     if (!effectiveXAxisDomain) return undefined;

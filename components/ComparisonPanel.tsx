@@ -10,7 +10,7 @@ import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { bnglService } from '../services/bnglService';
 import { CHART_COLORS } from '../src/utils/chartColors';
-import { TimeSeriesChart, TimeSeriesSeries } from './charts/TimeSeriesChart';
+import { type ChartXView, TimeSeriesChart, TimeSeriesSeries } from './charts/TimeSeriesChart';
 import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 import { toggleSetMember } from '../services/collections';
 import { ResultsExportControl } from './ResultsExportDialog';
@@ -31,6 +31,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
   const [selectedParam, setSelectedParam] = useState<string>('');
   const [comparisonFactor, setComparisonFactor] = useState<number>(2);
   const [error, setError] = useState<string | null>(null);
+  const [xView, setXView] = useState<ChartXView>({ scale: 'linear' });
   const [visibleObservables, setVisibleObservables] = useState<Set<string>>(new Set());
   const [comparisonModelSource, setComparisonModelSource] = useState<string | null>(null);
   const [prevSync, setPrevSync] = useState<{ model: BNGLModel | null; baseResults: SimulationResults | null }>({
@@ -75,6 +76,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
     const targetFactor = comparisonFactor;
 
     setIsComparing(true);
+    setXView({ scale: 'linear' });
     setError(null);
     setComparisonResults(null);
     setAppliedComparison(null);
@@ -203,7 +205,10 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
     if (!baseResults || !comparisonResults || !mergedData || mergedData.length === 0) return null;
     const allHeaders = Object.keys(mergedData[0] ?? {});
     const currentHeaders = allHeaders.filter((header) => header === 'time' || visibleObservables.has(header));
-    const currentRows = mergedData.map((row) => Object.fromEntries(currentHeaders.map((header) => [header, row[header]])));
+    const currentRows = mergedData.filter(({ time }) => {
+      const x = xView.scale === 'log' ? Math.log10(time) : time;
+      return Number.isFinite(x) && (!xView.domain || (x >= xView.domain[0] && x <= xView.domain[1]));
+    }).map((row) => Object.fromEntries(currentHeaders.map((header) => [header, row[header]])));
     const differenceRows = baseResults.data.map((point, index) => {
       const modified = comparisonResults.data[index] ?? {};
       return Object.fromEntries([
@@ -245,7 +250,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
         headers: allHeaders,
       },
       fullAdditionalArtifacts: [differenceArtifact],
-      currentTable: currentHeaders.length > 1 ? {
+      currentTable: currentHeaders.length > 1 && currentRows.length > 0 ? {
         path: 'data/current-view.csv',
         label: 'Current comparison view',
         description: 'The currently visible base and modified series.',
@@ -253,7 +258,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
         headers: currentHeaders,
       } : undefined,
     });
-  }, [baseResults, comparisonModelSource, comparisonResults, displayedFactor, displayedParam, mergedData, observableNames, visibleObservables]);
+  }, [baseResults, comparisonModelSource, comparisonResults, displayedFactor, displayedParam, mergedData, observableNames, visibleObservables, xView]);
 
   const chartSeriesKey = chartSeries.map((s) => s.name).join('\0');
   const [prevSeriesKey, setPrevSeriesKey] = useState(chartSeriesKey);
@@ -374,6 +379,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
 
           <div className="h-[450px] w-full">
             <TimeSeriesChart
+              onXViewChange={setXView}
               data={mergedData}
               series={chartSeries}
               visibleSeries={visibleObservables}
