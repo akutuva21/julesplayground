@@ -271,15 +271,16 @@ export const TimeSeriesChart: React.FC<TimeSeriesChartProps> = React.memo(({
     let min = Infinity;
     let max = -Infinity;
     for (const s of series) {
+      if (visibleSeries && !visibleSeries.has(s.name)) continue;
       for (let i = 0; i < plotData.length; i++) {
-        const value = Number(plotData[i]?.[`__${s.name}`]);
-        if (!Number.isFinite(value)) continue;
+        const value = plotData[i]?.[`__${s.name}`];
+        if (typeof value !== 'number' || !Number.isFinite(value)) continue;
         if (value < min) min = value;
         if (value > max) max = value;
       }
     }
     return Number.isFinite(min) && Number.isFinite(max) ? [min, max] : undefined;
-  }, [currentDomain, yAxisDomain, yAxisScale, series, plotData]);
+  }, [currentDomain, yAxisDomain, yAxisScale, series, plotData, visibleSeries]);
 
   const yTicks = useMemo(() => {
     if (yAxisScale !== 'log' || !effectiveYAxisDomain) return undefined;

@@ -46,3 +46,17 @@ it.each([[0, 1], [1, 0], [0.0001, 0.0003]])('zooms between distinct samples %s a
   fireEvent.click(screen.getByText('Reset View'));
   expect(screen.getByTestId('x').textContent).toBe('0,2');
 });
+
+it('scales log Y to positive samples of visible series, including after isolation', () => {
+  const data = [
+    { time: 0, Free: 0.001, Product: 0 },
+    { time: 1, Free: 0.01, Product: 10 },
+    { time: 2, Free: 1, Product: 100 },
+  ];
+  const series = [{ name: 'Free', color: 'blue' }, { name: 'Product', color: 'green' }];
+  const { rerender } = render(<TimeSeriesChart data={data} series={series} />);
+  fireEvent.click(screen.getByLabelText(/Switch Y-axis/));
+  expect(screen.getByTestId('y').textContent).toBe('-3,2');
+  rerender(<TimeSeriesChart data={data} series={series} visibleSeries={new Set(['Product'])} />);
+  expect(screen.getByTestId('y').textContent).toBe('1,2');
+});
